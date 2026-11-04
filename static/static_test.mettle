@@ -9,7 +9,7 @@
 // the run log in the final report).
 
 import "std/mem";
-import "framework/str/str";
+import "../str/str";
 import "static";
 
 @test fn t_rz_static_mime() -> int32 {
