@@ -1,32 +1,4 @@
-// raize/server/conn — one connection, from accept to close.
-//
-// The loop is deliberately tiny and synchronous:
-//
-//   recv -> rz_parse -> (body?) -> handler -> serialize -> send -> keep-alive?
-//
-// Everything it needs is allocated once per connection and reused (one receive
-// buffer, one arena, one response, one head buffer), so a keep-alive connection
-// serves N requests with zero allocations in the common case. The only
-// per-request allocation is a body larger than the receive buffer, and that is
-// freed before the next request is read.
-//
-// Limits are enforced here as well as in the parser, because the parser only
-// knows the compile-time caps: the receive buffer (opts.buf_cap) is what turns
-// "the head never ends" into 431 instead of an ever-growing buffer, and a
-// Content-Length the buffer cannot hold is read into exactly one allocation of
-// body_len bytes (already bounded by RZ_MAX_BODY = 1 MiB) or refused.
-//
-// Order of operations per request, and why:
-//   1. reset the arena (views from the previous request die here),
-//   2. read + parse until COMPLETE / refusal / timeout,
-//   3. build the context, call the handler,
-//   4. decide keep-alive *before* writing, so the last response can say
-//      `Connection: close` and the client is not surprised,
-//   5. serialize the head, send it, send the body unless HEAD/204/304,
-//   6. shift any pipelined bytes to the front of the receive buffer.
-//
-// A timeout with zero bytes of a request received closes silently; a timeout
-// with a partial request answers 408 and closes. Both free the worker.
+// raize/server/conn: one connection, from accept to close.
 
 import "std/mem";
 import "std/net";
@@ -42,12 +14,10 @@ import "types";
 
 // Connection-level outcomes that are not HTTP results (negative on purpose:
 // the parser's codes are 0..5).
-export const RZ_CONN_CLOSED: int32 = -1;   // peer closed; write nothing
-export const RZ_CONN_TIMEOUT: int32 = -2;  // partial request timed out -> 408
-export const RZ_CONN_ERROR: int32 = -3;    // socket error; write nothing
+export const RZ_CONN_CLOSED: int32 = -1;
+export const RZ_CONN_TIMEOUT: int32 = -2;
+export const RZ_CONN_ERROR: int32 = -3;
 
-// rz_conn_serve's return when a handler upgraded the connection and the
-// socket was handed off (ctx->upgrade): the worker must not close it.
 export const RZ_CONN_DETACHED: int64 = -2;
 
 // Reads once, retrying EINTR. Returns the byte count, or 0 with *out_err set.
@@ -61,8 +31,8 @@ fn rz_conn_recv(fd: int64, p: uint8*, n: int64, out_err: int32*) -> int64 {
       return 0;
     }
     var e: int32 = net_last_error();
-    if (e == 4) { continue; }                       // EINTR
-    if (e == 11) {                                  // EAGAIN: SO_RCVTIMEO
+    if (e == 4) { continue; }
+    if (e == 11) {
       if (out_err != 0) { *out_err = RZ_CONN_TIMEOUT; }
       return 0;
     }
@@ -71,14 +41,12 @@ fn rz_conn_recv(fd: int64, p: uint8*, n: int64, out_err: int32*) -> int64 {
   }
 }
 
-// send_all with MSG_NOSIGNAL: a client that closed its read side must not kill
-// the process with SIGPIPE, and a partial write must be finished, not dropped.
 fn rz_conn_send(fd: int64, p: uint8*, n: int64) -> int64 {
   var sent: int64 = 0;
   while (sent < n) {
     var chunk: int32 = send(fd, (cstring)(p + sent), (int32)(n - sent), MSG_NOSIGNAL());
     if (chunk <= 0) {
-      if (chunk < 0 && net_last_error() == 4) { continue; }   // EINTR
+      if (chunk < 0 && net_last_error() == 4) { continue; }
       return -1;
     }
     sent = sent + (int64)chunk;
@@ -97,8 +65,6 @@ fn rz_conn_refusal_text(status: int32) -> string {
   return "internal server error\n";
 }
 
-// Serializes the head into `out` and writes head + body. Returns bytes written
-// or -1. `is_head` suppresses the body but keeps the headers (RFC 9110 §9.3.2).
 fn rz_conn_write(fd: int64, resp: RzResponse*, out: RzBuf*, keepalive: bool, is_head: bool, now_secs: int64) -> int64 {
   if (out == 0 || resp == 0) { return -1; }
   out->len = 0;
@@ -116,8 +82,6 @@ fn rz_conn_write(fd: int64, resp: RzResponse*, out: RzBuf*, keepalive: bool, is_
   return total;
 }
 
-// Writes a minimal refusal response and returns the byte count. The connection
-// is always closed after a refusal (caller's job).
 fn rz_conn_fail(fd: int64, resp: RzResponse*, out: RzBuf*, status: int32, now_secs: int64) -> int64 {
   rz_response_reset(resp);
   resp->status = status;
@@ -127,13 +91,6 @@ fn rz_conn_fail(fd: int64, resp: RzResponse*, out: RzBuf*, status: int32, now_se
   return rz_conn_write(fd, resp, out, false, false, now_secs);
 }
 
-// Reads and parses one request.
-//
-//   returns RZ_PARSE_COMPLETE and sets req->body (a view into buf or into
-//           *out_body, which the caller frees), and *have = bytes of the *next*
-//           request already sitting in buf (pipelining);
-//   returns RZ_PARSE_* refusal codes;
-//   returns RZ_CONN_* for socket outcomes.
 fn rz_conn_read_request(fd: int64, buf: uint8*, cap: int64, have: int64*, req: RzRequest*, arena: RzArena*, out_body: uint8**) -> int32 {
   var h: int64 = *have;
   var sent_continue: bool = false;
@@ -154,13 +111,11 @@ fn rz_conn_read_request(fd: int64, buf: uint8*, cap: int64, have: int64*, req: R
     if (rc != RZ_PARSE_NEED_MORE) { return rc; }
 
     if (req->head_len > 0) {
-      // Head is complete, body is not.
       var need: int64 = req->body_len;
       if (need > RZ_MAX_BODY) { return RZ_PARSE_LIMIT_BODY; }
       var avail: int64 = h - req->head_len;
       if (avail > need) { avail = need; }
       if (avail >= need) {
-        // All bytes are present; rz_parse would have completed. Defensive.
         return RZ_PARSE_MALFORMED;
       }
       if (!sent_continue) {
@@ -171,7 +126,6 @@ fn rz_conn_read_request(fd: int64, buf: uint8*, cap: int64, have: int64*, req: R
         }
       }
       if (need <= cap - req->head_len) {
-        // It fits in the receive buffer: read in place and re-parse.
         var err: int32 = 0;
         var got: int64 = rz_conn_recv(fd, buf + h, cap - h, &err);
         if (got <= 0) {
@@ -181,7 +135,6 @@ fn rz_conn_read_request(fd: int64, buf: uint8*, cap: int64, have: int64*, req: R
         h = h + got;
         continue;
       }
-      // Larger than the buffer: one allocation of exactly body_len bytes.
       var bb: uint8* = (uint8*)malloc(need);
       if (bb == 0) { return RZ_PARSE_LIMIT_BODY; }
       if (avail > 0) {
@@ -200,7 +153,6 @@ fn rz_conn_read_request(fd: int64, buf: uint8*, cap: int64, have: int64*, req: R
       }
       req->body = rz_str_view(bb, need);
       *out_body = bb;
-      // Nothing beyond the body was taken from buf, so any tail is pipelined.
       var consumed2: int64 = req->head_len + avail;
       if (h > consumed2) {
         var leftover2: int64 = h - consumed2;
@@ -212,12 +164,10 @@ fn rz_conn_read_request(fd: int64, buf: uint8*, cap: int64, have: int64*, req: R
       return RZ_PARSE_COMPLETE;
     }
 
-    // Need more head bytes.
     if (h >= cap) { return RZ_PARSE_LIMIT_HEADERS; }
     var err3: int32 = 0;
     var got3: int64 = rz_conn_recv(fd, buf + h, cap - h, &err3);
     if (got3 <= 0) {
-      // Nothing of this request arrived: idle close, not a 408.
       if (err3 == RZ_CONN_TIMEOUT && h == 0) { return RZ_CONN_CLOSED; }
       return err3;
     }
@@ -225,12 +175,6 @@ fn rz_conn_read_request(fd: int64, buf: uint8*, cap: int64, have: int64*, req: R
   }
 }
 
-/// internal: server (rz_worker_main). Serves requests on one accepted socket until close.
-/// in:      srv the server; fd the accepted socket; peer its IPv4 address (bytes
-///          a.b.c.d in memory order, 0 unknown), copied into every request's ctx->peer
-/// returns: response bytes written, -1 if the connection died before any response,
-///          or RZ_CONN_DETACHED when a handler upgraded it (the socket is then not ours)
-/// owns:    nothing; the caller closes `fd` unless it was detached
 export fn rz_conn_serve(srv: RzServer*, fd: int64, peer: uint32) -> int64 {
   if (srv == 0 || fd < 0) { return -1; }
 
@@ -264,7 +208,6 @@ export fn rz_conn_serve(srv: RzServer*, fd: int64, peer: uint32) -> int64 {
     rz_arena_reset(arena);
     var req: RzRequest;
     if (!rz_request_init(&req, arena)) {
-      // Arena exhausted before a single byte was parsed: refuse, do not grow.
       written = written + rz_conn_fail(fd, resp, out, 431, now_secs);
       atomic_inc_i32(&srv->stats.too_large_headers);
       break;
@@ -278,7 +221,6 @@ export fn rz_conn_serve(srv: RzServer*, fd: int64, peer: uint32) -> int64 {
         atomic_inc_i32(&srv->stats.timeouts);
         written = written + rz_conn_fail(fd, resp, out, 408, now_secs);
       } else if (rc == RZ_CONN_CLOSED || rc == RZ_CONN_ERROR) {
-        // nothing to say; the socket is gone
       } else {
         var status: int32 = rz_parse_status(rc);
         if (status == 400) { atomic_inc_i32(&srv->stats.bad_requests); }
@@ -291,7 +233,6 @@ export fn rz_conn_serve(srv: RzServer*, fd: int64, peer: uint32) -> int64 {
       break;
     }
 
-    // ---- handler ----------------------------------------------------------
     rz_response_reset(resp);
     var ctx: RzContext;
     rz_ctx_init(&ctx, &req, resp, arena);
@@ -308,7 +249,6 @@ export fn rz_conn_serve(srv: RzServer*, fd: int64, peer: uint32) -> int64 {
     }
     if (ctx.status == 0) { ctx.status = resp->status; }
 
-    // ---- protocol upgrade: hand the socket over --------------------------
     if (ctx.upgrade != 0 && !ctx.aborted && ctx.upgrade->adopt != 0) {
       if (ctx.upgrade->adopt(ctx.upgrade, fd, buf, have) == 0) {
         if (body != 0) { free((rawptr)body); }
@@ -322,7 +262,6 @@ export fn rz_conn_serve(srv: RzServer*, fd: int64, peer: uint32) -> int64 {
       atomic_inc_i32(&srv->stats.handler_errors);
     }
 
-    // ---- keep-alive decision (before writing) -----------------------------
     var ka: bool = req.keepalive;
     if (resp->close_after) { ka = false; }
     if (srv->opts.keepalive_max > 0 && served + 1 >= srv->opts.keepalive_max) { ka = false; }

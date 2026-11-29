@@ -1,24 +1,4 @@
-// raize/context/query — percent-decoding, request-target splitting, path
-// normalization, and query-string lookup.
-//
-// Decisions, documented once (the architecture review asks for each of these
-// to be explicit rather than accidental):
-//
-//   * `+` means space in the *query string* only, never in a path.
-//   * An invalid percent escape (a '%' not followed by two hex digits) is kept
-//     literally. It is not a 400: a literal '%' in a query value is common and
-//     clients send it unescaped. A path is different — see the next rule.
-//   * A path is percent-decoded *first*, then normalized (`//` collapsed,
-//     `.` dropped, `..` popped), and only then matched. Decoding after
-//     matching is the classic `%2e%2e` traversal bug, so the order here is
-//     the security boundary.
-//   * A `..` that would pop above the root, or a NUL byte in a decoded path,
-//     makes normalization fail (empty string); the parser turns that into 400.
-//   * The query string is never decoded wholesale. It stays a raw view and a
-//     field is decoded on demand, which keeps `RzRequest` free of a second
-//     params array and makes an unused query string cost nothing.
-//
-// Nothing here allocates outside the caller's arena.
+// raize/context/query: percent-decoding, request-target splitting, path
 
 import "../str/str";
 import "arena";
@@ -97,8 +77,6 @@ export fn rz_query_count(q: string) -> int32 {
   return count;
 }
 
-// The i-th `<name>[=<value>]` pair, decoded into the arena. Returns false when
-// i is past the end (or the arena is exhausted).
 export fn rz_query_at(q: string, i: int32, arena: RzArena*, out_name: string*, out_value: string*) -> bool {
   if (i < 0) { return false; }
   var n: int64 = (int64)q.length;
@@ -133,8 +111,6 @@ export fn rz_query_at(q: string, i: int32, arena: RzArena*, out_name: string*, o
   return false;
 }
 
-// Find a field by name. The raw segment is compared without allocating when
-// it has no escape; Percent-decoded names also match.
 export fn rz_query_find(q: string, name: string, arena: RzArena*, out_value: string*) -> bool {
   if (out_value != 0) { *out_value = rz_str_empty(); }
   var n: int64 = (int64)q.length;
@@ -181,12 +157,6 @@ export fn rz_query_get(q: string, name: string, arena: RzArena*) -> string {
   return v;
 }
 
-// ---------------------------------------------------------------------------
-// Path normalization
-// ---------------------------------------------------------------------------
-
-// Percent-decode then textually normalize. Returns the empty string when the
-// path is not absolute, contains a NUL, or a `..` escapes the root.
 export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   var n: int64 = (int64)raw.length;
   if (n <= 0) { return rz_str_empty(); }
@@ -194,7 +164,6 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   var decoded: string = rz_pct_decode(raw, false, arena);
   var dn: int64 = (int64)decoded.length;
   if (dn <= 0) { return rz_str_empty(); }
-  // A NUL would truncate any C string built from this path.
   var j: int64 = 0;
   while (j < dn) {
     if (decoded.chars[j] == 0) { return rz_str_empty(); }
@@ -214,9 +183,8 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
     var dot1: bool = seglen == 1 && seg.chars[0] == 46;
     var dot2: bool = seglen == 2 && seg.chars[0] == 46 && seg.chars[1] == 46;
     if (dot1) {
-      // "." is dropped
     } else if (dot2) {
-      if (olen == 0) { return rz_str_empty(); }  // would escape the root
+      if (olen == 0) { return rz_str_empty(); }
       while (olen > 0 && out[olen - 1] != 47) { olen = olen - 1; }
       if (olen > 0) { olen = olen - 1; }
     } else {
@@ -238,10 +206,6 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   return rz_str_view(out, olen);
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 @test fn t_rz_pct_decode() -> int32 {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
@@ -249,11 +213,9 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   if (!rz_str_eq(rz_pct_decode("a+b", true, arena), "a b")) { rz_arena_free(arena); return 3; }
   if (!rz_str_eq(rz_pct_decode("a+b", false, arena), "a+b")) { rz_arena_free(arena); return 4; }
   if (!rz_str_eq(rz_pct_decode("%41%42", false, arena), "AB")) { rz_arena_free(arena); return 5; }
-  // invalid escapes stay literal
   if (!rz_str_eq(rz_pct_decode("100%", false, arena), "100%")) { rz_arena_free(arena); return 6; }
   if (!rz_str_eq(rz_pct_decode("%zz", false, arena), "%zz")) { rz_arena_free(arena); return 7; }
   if (!rz_str_eq(rz_pct_decode("%4", false, arena), "%4")) { rz_arena_free(arena); return 8; }
-  // no-op fast path returns the same view
   var s: string = "plain";
   if (rz_pct_decode(s, true, arena).chars != s.chars) { rz_arena_free(arena); return 9; }
   rz_arena_free(arena);
@@ -273,9 +235,7 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   if (!rz_query_find(q, "flag", arena, &flag)) { rz_arena_free(arena); return 7; }
   if (flag.length != 0) { rz_arena_free(arena); return 8; }
   if (rz_query_find(q, "nope", arena, &flag)) { rz_arena_free(arena); return 9; }
-  // first occurrence wins, deterministically
   if (!rz_str_eq(rz_query_get("x=1&x=2", "x", arena), "1")) { rz_arena_free(arena); return 10; }
-  // encoded field name
   if (!rz_str_eq(rz_query_get("na%6De=7", "name", arena), "7")) { rz_arena_free(arena); return 11; }
   var n1: string = rz_str_empty();
   var v1: string = rz_str_empty();
@@ -289,7 +249,6 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
 @test fn t_rz_query_semicolon() -> int32 {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
-  // ';' is not a separator: one field `a` whose value is "1;b=2"
   if (rz_query_count("a=1;b=2") != 1) { rz_arena_free(arena); return 2; }
   if (!rz_str_eq(rz_query_get("a=1;b=2", "a", arena), "1;b=2")) { rz_arena_free(arena); return 3; }
   var v: string = rz_str_empty();
@@ -315,11 +274,9 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   if (!rz_str_eq(rz_path_normalize("/a/%2e%2e/b", arena), "/b")) { rz_arena_free(arena); return 8; }
   if (!rz_str_eq(rz_path_normalize("/a/b%2Fc", arena), "/a/b/c")) { rz_arena_free(arena); return 9; }
   if (!rz_str_eq(rz_path_normalize("/hello%20world", arena), "/hello world")) { rz_arena_free(arena); return 10; }
-  // escapes above the root are refused
   if (rz_path_normalize("/../etc/passwd", arena).length != 0) { rz_arena_free(arena); return 11; }
   if (rz_path_normalize("/..", arena).length != 0) { rz_arena_free(arena); return 12; }
   if (rz_path_normalize("/a/%2e%2e%2f%2e%2e/x", arena).length != 0) { rz_arena_free(arena); return 13; }
-  // not absolute, NUL, empty
   if (rz_path_normalize("a/b", arena).length != 0) { rz_arena_free(arena); return 14; }
   if (rz_path_normalize("/a%00b", arena).length != 0) { rz_arena_free(arena); return 15; }
   if (rz_path_normalize("", arena).length != 0) { rz_arena_free(arena); return 16; }

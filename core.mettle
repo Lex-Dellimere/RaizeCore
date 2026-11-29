@@ -1,7 +1,4 @@
 // raize_core facade: `import "raize_core/core"` brings in the whole core layer.
-// Each area can also be imported alone, e.g. `import "raize_core/router/router"`.
-//
-// This module exports nothing itself.
 import "str/str";
 import "core/status";
 import "context/context";

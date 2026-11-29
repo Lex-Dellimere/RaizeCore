@@ -1,12 +1,4 @@
-// raize/context/cookie — reading the Cookie header, writing Set-Cookie.
-// reference: handlers
-// thread: every function runs on the worker serving the request (rz__cookie_find
-// is pure and any-thread).
-//
-// Values are not encoded or decoded: a cookie value is opaque bytes to raize. A
-// value that could end the attribute list or the header (CR, LF, `;`, NUL) is
-// refused, never escaped. Each rz_ctx_set_cookie adds its own Set-Cookie line, so
-// one response can set several cookies.
+// raize/context/cookie: reading the Cookie header, writing Set-Cookie.
 
 import "../str/str";
 import "../core/status";
@@ -16,25 +8,16 @@ import "request";
 import "response";
 import "context";
 
-/// Attributes of a cookie being set. Start from rz_cookie_defaults() and change
-/// what differs.
 export struct RzCookie {
-  max_age_s: int32;    // seconds until it expires; 0 = a session cookie (no Max-Age)
-  path: string;        // the Path attribute ("/"); borrowed for the call
-  http_only: bool;     // not readable from JavaScript (default true)
-  secure: bool;        // HTTPS only (default false; set it in production)
-  same_site: string;   // "Lax" (default), "Strict", "None" (needs secure) or "" to omit; borrowed
+  max_age_s: int32;  // seconds until it expires; 0 = a session cookie (no Max-Age)
+  path: string;
+  http_only: bool;
+  secure: bool;
+  same_site: string;
 }
 
 /// The safe defaults: session cookie, Path=/, HttpOnly, not Secure, SameSite=Lax.
-///
-/// in:      nothing
 /// returns: the options, to adjust and pass to rz_ctx_set_cookie
-/// owns:    nothing; the strings are literals
-/// thread:  any
-/// example:
-///   var o: RzCookie = rz_cookie_defaults();
-///   o.max_age_s = 86400;
 export fn rz_cookie_defaults() -> RzCookie {
   var o: RzCookie;
   o.max_age_s = 0;
@@ -45,7 +28,6 @@ export fn rz_cookie_defaults() -> RzCookie {
   return o;
 }
 
-// True when every byte may appear in a cookie value or attribute.
 fn rz__cookie_bytes_ok(s: string) -> bool {
   for i in 0..(int64)s.length {
     var c: int32 = (int32)s.chars[i];
@@ -54,9 +36,6 @@ fn rz__cookie_bytes_ok(s: string) -> bool {
   return true;
 }
 
-/// internal: context/cookie, context/conn. Finds cookie `name` in a Cookie header
-/// value ("a=1; b=2"); surrounding double quotes on the value are removed.
-/// in:      header the Cookie header value; name the cookie; out receives the value
 /// returns: true when found (*out is "" otherwise)
 /// owns:    *out is a view into `header`
 export fn rz__cookie_find(header: string, name: string, out: string*) -> bool {
@@ -80,16 +59,8 @@ export fn rz__cookie_find(header: string, name: string, out: string*) -> bool {
   return false;
 }
 
-/// A cookie the browser sent, by name. When a name appears more than once the
-/// first is returned (browsers send the most specific path first).
-///
-/// in:      ctx   the request
-///          name  the cookie name, matched exactly
 /// returns: the value, or "" when absent
 /// owns:    a view into the request; valid until the handler returns (copy to keep)
-/// thread:  the worker serving the request
-/// example:
-///   var sid: string = rz_ctx_cookie(ctx, "sid");
 export fn rz_ctx_cookie(ctx: RzContext*, name: string) -> string {
   if (ctx == 0 || ctx->req == 0) { return rz_str_empty(); }
   var req: RzRequest* = ctx->req;
@@ -137,36 +108,14 @@ fn rz__cookie_write(ctx: RzContext*, name: string, value: string, opts: RzCookie
   return rc;
 }
 
-/// Sets a cookie on the response (one Set-Cookie line per call).
-///
-/// in:      ctx    the request
-///          name   a token (letters, digits, `!#$%&'*+-.^_|~`)
-///          value  any bytes except CR, LF, `;` and NUL; not encoded (base64url or
-///                 hex it yourself when it is arbitrary data)
-///          opts   attributes; start from rz_cookie_defaults()
-/// returns: RZ_OK; RZ_E_INVALID for a bad name, value, path, same_site, a negative
-///          max_age_s or SameSite=None without secure (nothing is set);
-///          RZ_E_FULL when the response already has 16 headers
-/// owns:    nothing kept; the line is copied into the request arena
-/// thread:  the worker serving the request
-/// example:
-///   var o: RzCookie = rz_cookie_defaults();
-///   o.max_age_s = 3600;
-///   rz_ctx_set_cookie(ctx, "sid", token, o);
+/// value  any bytes except CR, LF, `;` and NUL; not encoded (base64url or
+/// hex it yourself when it is arbitrary data)
 export fn rz_ctx_set_cookie(ctx: RzContext*, name: string, value: string, opts: RzCookie) -> int32 {
   return rz__cookie_write(ctx, name, value, opts, opts.max_age_s, false);
 }
 
 /// Tells the browser to delete a cookie that was set with the default Path=/.
-///
-/// in:      ctx   the request
-///          name  the cookie name
 /// returns: RZ_OK; RZ_E_INVALID for a bad name; RZ_E_FULL when 16 headers are set
-/// owns:    nothing kept
-/// thread:  the worker serving the request
-/// example:
-///   rz_ctx_clear_cookie(ctx, "sid");
-///   return rz_ctx_redirect(ctx, 303, "/login");
 export fn rz_ctx_clear_cookie(ctx: RzContext*, name: string) -> int32 {
   return rz__cookie_write(ctx, name, "", rz_cookie_defaults(), 0, true);
 }

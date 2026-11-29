@@ -1,66 +1,4 @@
-// raize/middleware/chain — the fixed request pipeline.
-//
-// ## Shape
-//
-// A chain is a fixed array of steps plus one terminal function:
-//
-//   step      fn(ctx: RzContext*, next: fn(RzContext*) -> int32) -> int32
-//   terminal  fn(ctx: RzContext*) -> int32
-//
-// A step does its work, calls next(ctx) to continue, and returns whatever the
-// continuation returned. Calling next is optional: a step that answers the
-// request itself (a CORS preflight, an auth denial) returns without calling
-// next and the chain ends there. The terminal is what the server used to take
-// as its handler; in production it is a three-line adapter over the router:
-//
-//   fn terminal(ctx: RzContext*) -> int32 {
-//     return rz_router_handle(g_router, ctx);
-//   }
-//
-// Mounting, the whole of it:
-//
-//   var chain: RzChain* = rz_chain_new();
-//   rz_chain_add(chain, "logging", &rz_mw_logging);
-//   rz_chain_add(chain, "recovery", &rz_mw_recover);
-//   rz_chain_add(chain, "cors", &rz_mw_cors);
-//   rz_chain_add(chain, "auth", &rz_mw_auth);
-//   rz_chain_set_terminal(chain, &terminal);
-//   rz_server_set_handler(srv, rz_chain_handler(chain));   // mounts + adapts
-//
-// ## Why not index-based
-//
-// The other shape is `fn(ctx, chain, i) -> int32`, with each handler calling
-// `chain->steps[i + 1](...)` itself. Two things go wrong with it:
-//
-//   1. The *handler* chooses the position. It can call step i+2, re-enter step
-//      i, or jump back to 0. "Every step runs exactly once, in order" stops
-//      being a property of this file and becomes the discipline of every
-//      handler — and a recovery scope that is entered twice for one request
-//      frees the same arena twice.
-//   2. It needs somewhere to keep the position. RzContext is fixed by
-//      raize.server (it is not the middleware's struct to extend), so the
-//      index would have to be threaded through every signature anyway, i.e.
-//      it becomes the (ctx, next, i) convention this file already rejects.
-//
-// With (ctx, next) the continuation is a function pointer *the chain* picks,
-// so the position is not reachable from the handler: the only continuation it
-// can call is the next step. The position lives in code — one static
-// continuation function per slot (RZ_MW_MAX_STEPS = 8 of them) — not in shared
-// mutable state, which is also why the chain needs no lock and no atomics on
-// the request path.
-//
-// The cost, stated plainly: a Mettle function value is a bare code pointer
-// (there are no closures), so a continuation cannot carry the chain it belongs
-// to. Each continuation therefore reads the one pointer rz_chain_mount()
-// installs, which is why exactly **one chain per process** is mounted. That is
-// not a limitation this file invents: the server's own handler slot is one
-// `fn(RzContext*) -> int32` (RzServer.handler), so one chain per process is the
-// contract above this module. rz_chain_serve refuses (500 + a counter) a chain
-// that is not the mounted one rather than continuing into the wrong chain.
-//
-// Mounting is safe to do before the workers start and never after: the pointer
-// is written once, no worker writes it, and it is only read on the request
-// path. Nothing on the request path allocates.
+// raize/middleware/chain: the fixed request pipeline.
 
 import "std/mem";
 import "std/thread";
@@ -70,25 +8,21 @@ import "../str/str";
 // Literal because a Mettle struct field's array extent must be a literal.
 export const RZ_MW_MAX_STEPS: int32 = 8;
 
-// 32-bit counters only: Mettle's atomics are int32 and sequentially
-// consistent. Wrapping after 2^31 requests is not this module's problem.
 export struct RzChainStats {
-  runs: int32;        // chain entries (requests served through the chain)
-  steps_run: int32;   // step invocations, all requests
-  aborted: int32;     // requests a step answered without calling next
-  refused: int32;     // rz_chain_serve refused: chain was not the mounted one
+  runs: int32;
+  steps_run: int32;
+  aborted: int32;
+  refused: int32;
 }
 
 export struct RzChain {
-  steps: (fn(RzContext*, fn(RzContext*) -> int32) -> int32)[8];  // RZ_MW_MAX_STEPS
-  names: string[8];   // diagnostics only; borrowed, must outlive the chain
+  steps: (fn(RzContext*, fn(RzContext*) -> int32) -> int32)[8];
+  names: string[8];  // diagnostics only; borrowed, must outlive the chain
   count: int32;
   terminal: fn(RzContext*) -> int32;
   stats: RzChainStats;
 }
 
-// The single published chain. Written by rz_chain_mount before the worker
-// threads exist, read (never written) on the request path.
 var g_rz_chain: RzChain* = 0;
 
 export fn rz_chain_new() -> RzChain* {
@@ -103,7 +37,6 @@ export fn rz_chain_free(c: RzChain*) {
   free((rawptr)c);
 }
 
-// 0 added, -1 no chain / no step, -2 full.
 export fn rz_chain_add(c: RzChain*, name: string, h: fn(RzContext*, fn(RzContext*) -> int32) -> int32) -> int32 {
   if (c == 0 || h == 0) { return -1; }
   if (c->count < 0) { return -1; }
@@ -115,8 +48,6 @@ export fn rz_chain_add(c: RzChain*, name: string, h: fn(RzContext*, fn(RzContext
   return 0;
 }
 
-// 0 set, -1 null. A chain without a terminal cannot serve: the last step's
-// continuation has nowhere to go.
 export fn rz_chain_set_terminal(c: RzChain*, t: fn(RzContext*) -> int32) -> int32 {
   if (c == 0 || t == 0) { return -1; }
   c->terminal = t;
@@ -124,12 +55,6 @@ export fn rz_chain_set_terminal(c: RzChain*, t: fn(RzContext*) -> int32) -> int3
 }
 
 // Publishes `c` as the process chain. 0 ok, -1 null, -2 no terminal.
-//
-// A chain with *zero* steps is a valid chain: it is the terminal alone, i.e.
-// "no middleware installed yet". That is a real configuration (the router is
-// the handler; logging is added later), and refusing it would force every such
-// app to add a no-op step just to satisfy the mount. The steps array is fixed
-// and the continuations are one-per-slot, so an empty chain costs nothing.
 export fn rz_chain_mount(c: RzChain*) -> int32 {
   if (c == 0) { return -1; }
   if (c->terminal == 0) { return -2; }
@@ -159,9 +84,6 @@ export fn rz_chain_stats(c: RzChain*) -> RzChainStats {
   return s;
 }
 
-// "logging,recovery,cors,auth" into `out`; returns the number of bytes
-// written (0 when the buffer is too small, in which case nothing is written).
-// Startup diagnostics, not a request-path function.
 export fn rz_chain_describe(c: RzChain*, out: uint8*, cap: int64) -> int64 {
   if (c == 0 || out == 0 || cap <= 0) { return 0; }
   var n: int64 = 0;
@@ -171,7 +93,7 @@ export fn rz_chain_describe(c: RzChain*, out: uint8*, cap: int64) -> int64 {
     var k: int64 = 0;
     if (i > 0) {
       if (n + 1 >= cap) { return 0; }
-      out[n] = 44;   // ','
+      out[n] = 44;
       n = n + 1;
     }
     while (k < (int64)s.length) {
@@ -188,15 +110,6 @@ export fn rz_chain_describe(c: RzChain*, out: uint8*, cap: int64) -> int64 {
 
 // The status a step should report and log for `st` returned by its
 // continuation. Three cases, in order:
-//
-//   * st is a status (100..599)  -> st
-//   * st is anything else        -> ctx->status, else resp->status, else 500
-//
-// A handler is allowed to return 0 ("the response is built", the server's own
-// convention), so 0 is never a status; and a value outside 100..599 is a
-// programming error. Both cases are resolved the same way — to the status the
-// response actually carries, because that is what goes on the wire — and only
-// when the response has no valid status either do we report 500.
 export fn rz_chain_status(ctx: RzContext*, st: int32) -> int32 {
   var s: int32 = st;
   if (s >= 100 && s <= 599) { return s; }
@@ -209,13 +122,6 @@ export fn rz_chain_status(ctx: RzContext*, st: int32) -> int32 {
   if (s < 100 || s > 599) { return 500; }
   return s;
 }
-
-// ---------------------------------------------------------------------------
-// Continuations
-//
-// One per slot, because a function value cannot carry the chain. Index k means
-// "continue at step k"; a k at or past count reaches the terminal.
-// ---------------------------------------------------------------------------
 
 fn rz_mw_cont_1(ctx: RzContext*) -> int32 { return rz_chain_step(g_rz_chain, 1, ctx); }
 fn rz_mw_cont_2(ctx: RzContext*) -> int32 { return rz_chain_step(g_rz_chain, 2, ctx); }
@@ -249,12 +155,6 @@ fn rz_chain_step(c: RzChain*, i: int32, ctx: RzContext*) -> int32 {
   return h(ctx, rz_chain_next(i));
 }
 
-// Runs the chain from step 0. `c` must be the mounted chain (see the header):
-// if it is not, the continuations would address a different chain, so this
-// refuses with 500 instead of silently running the wrong pipeline.
-//
-// Returns what the server expects from a handler: a status, or 0 when a step
-// aborted (the response is already built and ctx->status says what it is).
 export fn rz_chain_serve(c: RzChain*, ctx: RzContext*) -> int32 {
   if (c == 0 || ctx == 0) { return 500; }
   if (c != g_rz_chain || c->terminal == 0) {
@@ -274,8 +174,6 @@ export fn rz_chain_serve(c: RzChain*, ctx: RzContext*) -> int32 {
   return st;
 }
 
-// The adapter the server's handler slot takes. The mount is what makes this
-// function pointer able to find its chain; see rz_chain_handler.
 fn rz_mw_serve(ctx: RzContext*) -> int32 {
   var c: RzChain* = g_rz_chain;
   if (c == 0) {
@@ -288,23 +186,10 @@ fn rz_mw_serve(ctx: RzContext*) -> int32 {
   return rz_chain_serve(c, ctx);
 }
 
-// Mounts `c` and returns the `fn(RzContext*) -> int32` the server's handler
-// slot wants (rz_server_set_handler). Returns 0 when the chain cannot serve,
-// which rz_server_set_handler refuses rather than installing a handler that
-// answers nothing.
 export fn rz_chain_handler(c: RzChain*) -> fn(RzContext*) -> int32 {
   if (rz_chain_mount(c) != 0) { return (fn(RzContext*) -> int32)0; }
   return &rz_mw_serve;
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-//
-// Run: ./mettle-build/bin/mettle test framework/middleware/chain.mettle
-//
-// The steps and terminals below are ordinary functions, not closures — that is
-// the whole design — so a test mounts them exactly as an app does.
-// ---------------------------------------------------------------------------
 
 fn t_chain_step_a(ctx: RzContext*, next: fn(RzContext*) -> int32) -> int32 {
   if (ctx->resp != 0) { rz_resp_write(ctx->resp, "A"); }
@@ -328,7 +213,6 @@ fn t_chain_step_stop(ctx: RzContext*, next: fn(RzContext*) -> int32) -> int32 {
   return 0;
 }
 
-// A step that reads its continuation's answer: "T<status>" lands in the body.
 fn t_chain_step_after(ctx: RzContext*, next: fn(RzContext*) -> int32) -> int32 {
   var st: int32 = next(ctx);
   var seen: int32 = rz_chain_status(ctx, st);
@@ -337,8 +221,6 @@ fn t_chain_step_after(ctx: RzContext*, next: fn(RzContext*) -> int32) -> int32 {
 }
 
 fn t_chain_term_ok(ctx: RzContext*) -> int32 {
-  // Status only: rz_ctx_text would *replace* the body the steps built, which
-  // would hide the order the steps ran in.
   if (ctx->resp != 0) {
     rz_resp_write(ctx->resp, "T");
     ctx->resp->status = 200;
@@ -373,7 +255,6 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   if (rz_chain_count(c) != 3) { return 9; }
   if (rz_chain_mount(c) != 0) { return 10; }
   if (rz_chain_serve(c, &ctx) != 200) { return 11; }
-  // every step ran exactly once, in order, then the terminal
   if (!rz_str_eq(rz_buf_str(resp->body), "ABCT")) { return 12; }
   if (!rz_str_eq(rz_chain_name(c, 0), "a")) { return 13; }
   var st: RzChainStats = rz_chain_stats(c);
@@ -403,7 +284,6 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   if (rz_chain_add(c, "b", &t_chain_step_b) != 0) { return 7; }
   if (rz_chain_set_terminal(c, &t_chain_term_ok) != 0) { return 8; }
   if (rz_chain_mount(c) != 0) { return 9; }
-  // an abort is reported to the server as 0 ("the response is built")
   if (rz_chain_serve(c, &ctx) != 0) { return 10; }
   if (!rz_str_eq(rz_buf_str(resp->body), "AS")) { return 11; }
   if (!ctx.aborted) { return 12; }
@@ -432,7 +312,6 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   if (rz_chain_add(c, "after", &t_chain_step_after) != 0) { return 5; }
   if (rz_chain_set_terminal(c, &t_chain_term_boom) != 0) { return 6; }
   if (rz_chain_mount(c) != 0) { return 7; }
-  // the terminal returned a status that is not "0 = built": 500 reaches the step
   if (rz_chain_serve(c, &ctx) != 500) { return 8; }
   if (!rz_str_eq(rz_buf_str(resp->body), "500")) { return 9; }
   return 0;
@@ -448,7 +327,6 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
     i = i + 1;
   }
   if (rz_chain_count(c) != RZ_MW_MAX_STEPS) { return 3; }
-  // the step array is literal-length: the ninth add is refused, never truncated
   if (rz_chain_add(c, "over", &t_chain_step_a) != -2) { return 4; }
   if (rz_chain_count(c) != RZ_MW_MAX_STEPS) { return 5; }
   var none: fn(RzContext*, fn(RzContext*) -> int32) -> int32 = (fn(RzContext*, fn(RzContext*) -> int32) -> int32)0;
@@ -471,7 +349,6 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   var c: RzChain* = rz_chain_new();
   if (c == 0) { return 4; }
   defer rz_chain_free(c);
-  // no steps: the router is the handler and no middleware is installed yet
   if (rz_chain_mount(c) != -2) { return 5; }
   if (rz_chain_set_terminal(c, &t_chain_term_ok) != 0) { return 6; }
   if (rz_chain_mount(c) != 0) { return 7; }
@@ -491,14 +368,11 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   defer rz_response_free(resp);
   var ctx: RzContext;
   rz_ctx_init(&ctx, &req, resp, arena);
-  // mounted chain
   var a: RzChain* = rz_chain_new();
   if (a == 0) { return 4; }
   defer rz_chain_free(a);
   if (rz_chain_set_terminal(a, &t_chain_term_ok) != 0) { return 5; }
   if (rz_chain_mount(a) != 0) { return 6; }
-  // a second chain: its continuations are not the installed ones, so serving it
-  // must refuse rather than run a different pipeline
   var b: RzChain* = rz_chain_new();
   if (b == 0) { return 7; }
   defer rz_chain_free(b);
@@ -508,7 +382,6 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   if (resp->status != 500) { return 11; }
   var sb: RzChainStats = rz_chain_stats(b);
   if (sb.refused != 1) { return 12; }
-  // and the mounted chain still works
   if (rz_chain_serve(a, &ctx) != 200) { return 13; }
   return 0;
 }
@@ -524,19 +397,15 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   defer rz_response_free(resp);
   var ctx: RzContext;
   rz_ctx_init(&ctx, &req, resp, arena);
-  // a real status is authoritative
   if (rz_chain_status(&ctx, 404) != 404) { return 4; }
-  // 0 means "I built the response": ctx->status, then resp->status
   ctx.status = 418;
   if (rz_chain_status(&ctx, 0) != 418) { return 5; }
   ctx.status = 0;
   resp->status = 204;
   if (rz_chain_status(&ctx, 0) != 204) { return 6; }
-  // nothing at all is a programming error, and is reported as 500
   resp->status = 0;
   if (rz_chain_status(&ctx, 0) != 500) { return 7; }
   if (rz_chain_status(0, 200) != 200) { return 8; }
-  // a handler cannot return a bogus status through the chain
   if (rz_chain_status(&ctx, 99) != 500) { return 9; }
   return 0;
 }
@@ -550,10 +419,7 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   var buf: uint8[64];
   var n: int64 = rz_chain_describe(c, &buf[0], 64);
   if (!rz_str_eq(rz_str_view(&buf[0], n), "logging,cors")) { return 4; }
-  // too small a buffer: nothing is written (never a truncated description)
   if (rz_chain_describe(c, &buf[0], 4) != 0) { return 5; }
-  // a chain without a terminal cannot be mounted, so the server never gets a
-  // handler that answers nothing
   if (rz_chain_handler(c) != (fn(RzContext*) -> int32)0) { return 6; }
   if (rz_chain_set_terminal(c, &t_chain_term_ok) != 0) { return 7; }
   if (rz_chain_handler(c) == (fn(RzContext*) -> int32)0) { return 8; }

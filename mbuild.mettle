@@ -1,13 +1,10 @@
 import "mbuild/api";
 
-// raize_core: strings, status, request context, router, HTTP server, middleware, config, static files
-// Part of the raize web framework: https://github.com/Lex-Dellimere/RaizeWeb
 fn project() {
   mb_package("raize_core", "0.1.0");
   mb_meta("description", "raize core: strings, status, request context, router, HTTP server, middleware, config, static files");
   mb_meta("license", "Apache-2.0");
 }
 
-// Path dependencies on the other packages under raize_web/libs until the registry has them.
 fn deps() {
 }

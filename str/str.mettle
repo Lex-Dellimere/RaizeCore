@@ -1,22 +1,7 @@
-// raize/str — string views, byte buffers, and the small helpers the rest of
-// the framework needs.
-//
-// Mettle strings are 16-byte views (pointer + length), never owned. This
-// module therefore separates two lifetimes:
-//
-//   * a *view* (rz_str_sub and friends) borrows bytes that somebody else
-//     keeps alive;
-//   * an *owned* string (rz_str_dup, rz_buf_take) is heap memory the
-//     caller frees with rz_str_free / rz_buf_free.
-//
-// Every public name carries the rz_ prefix: Mettle has one flat global
-// namespace shared by every import in the program.
+// raize/str: string views, byte buffers, and the small helpers the rest of the framework needs.
+// A view borrows bytes someone else keeps alive. An owned string (rz_str_dup, rz_buf_take) is freed with rz_str_free or rz_buf_free.
 
 import "std/mem";
-
-// ---------------------------------------------------------------------------
-// Views
-// ---------------------------------------------------------------------------
 
 export fn rz_str_view(p: uint8*, n: int64) -> string {
   var s: string;
@@ -51,22 +36,8 @@ export fn rz_str_byte(s: string, i: int64) -> int32 {
   return (int32)s.chars[i];
 }
 
-// ---------------------------------------------------------------------------
-// Owning copies
-// ---------------------------------------------------------------------------
-
-/// Returns a NUL-terminated heap copy of `s`; an empty `s` gives rz_str_empty()
-/// without allocating.
-///
-/// in:      s  the bytes to copy; borrowed
-/// returns: the copy (same length as `s`), or rz_str_empty() when `s` is empty or
-///          memory runs out (check `.length` against `s.length`)
 /// owns:    the caller owns the copy and frees it with rz_str_free (a no-op on
-///          the empty result)
-/// thread:  any
-/// example:
-///   var d: string = rz_str_dup(rz_str_trim(raw));
-///   rz_str_free(d);
+/// the empty result)
 export fn rz_str_dup(s: string) -> string {
   var n: int64 = (int64)s.length;
   if (n == 0) {
@@ -85,18 +56,8 @@ export fn rz_str_dup(s: string) -> string {
   return rz_str_view(p, n);
 }
 
-/// Frees a string made by rz_str_dup / rz_str_from_c / rz_buf_take. A string of
-/// length 0 is never freed, so rz_str_free(rz_str_empty()) and freeing an empty
-/// rz_str_dup result are safe no-ops.
-///
-/// in:      s  an owned string, or any empty string
-/// returns: nothing
 /// owns:    takes `s`; a non-empty `s` that was not allocated by raize is the
-///          caller's bug and is not detected
-/// thread:  any
-/// example:
-///   var d: string = rz_str_dup("x");
-///   rz_str_free(d);
+/// caller's bug and is not detected
 export fn rz_str_free(s: string) {
   if (s.length == 0) {
     return;
@@ -119,10 +80,6 @@ export fn rz_str_from_c(c: cstring) -> string {
   }
   return rz_str_dup(rz_str_view((uint8*)c, rz_c_strlen(c)));
 }
-
-// ---------------------------------------------------------------------------
-// Comparison and search
-// ---------------------------------------------------------------------------
 
 export fn rz_str_eq(a: string, b: string) -> bool {
   var n: int64 = (int64)a.length;
@@ -256,10 +213,6 @@ export fn rz_str_rfind_byte(s: string, c: int32) -> int64 {
   return -1;
 }
 
-// ---------------------------------------------------------------------------
-// Character classes (ASCII only; raize/url and raize/http are byte protocols)
-// ---------------------------------------------------------------------------
-
 export fn rz_char_lower(c: int32) -> int32 {
   if (c >= 65 && c <= 90) {
     return c + 32;
@@ -297,10 +250,6 @@ export fn rz_char_hex_value(c: int32) -> int32 {
   return -1;
 }
 
-// ---------------------------------------------------------------------------
-// Trimming and case conversion (owning)
-// ---------------------------------------------------------------------------
-
 export fn rz_str_trim(s: string) -> string {
   var a: int64 = 0;
   var b: int64 = (int64)s.length;
@@ -329,24 +278,7 @@ export fn rz_str_upper(s: string) -> string {
   return d;
 }
 
-// ---------------------------------------------------------------------------
-// Numbers
-// ---------------------------------------------------------------------------
-
-/// Strict decimal parser for untrusted text: an optional '+' or '-', then one
-/// or more ASCII digits and nothing else. Overflow is checked against the int64
-/// range, so "-9223372036854775808" (INT64_MIN) parses and
-/// "9223372036854775808" does not. On failure `*out` is left untouched.
-///
-/// in:      s    the text; borrowed, not NUL-terminated
-///          out  where the value is written on success; must be non-null
-/// returns: true and `*out` set when `s` is a whole in-range integer; false for
-///          "", "+", "-", any non-digit byte (including spaces) or overflow
-/// owns:    nothing
-/// thread:  any
-/// example:
-///   var id: int64 = 0;
-///   if (!rz_str_parse_int(raw, &id)) { return rz_ctx_text(ctx, 400, "bad id\n"); }
+/// out  where the value is written on success; must be non-null
 export fn rz_str_parse_int(s: string, out: int64*) -> bool {
   var n: int64 = (int64)s.length;
   if (n == 0) { return false; }
@@ -359,8 +291,6 @@ export fn rz_str_parse_int(s: string, out: int64*) -> bool {
     i = 1;
   }
   if (i >= n) { return false; }
-  // Accumulate the magnitude unsigned; INT64_MAX + 1 is the limit for a
-  // negative number and exactly INT64_MIN's magnitude.
   var limit: uint64 = (uint64)9223372036854775807;
   if (neg) { limit = limit + (uint64)1; }
   var mag: uint64 = 0;
@@ -373,7 +303,6 @@ export fn rz_str_parse_int(s: string, out: int64*) -> bool {
     i = i + 1;
   }
   if (neg) {
-    // mag <= 2^63; 0 - mag in uint64 then reinterpret is INT64_MIN-safe.
     *out = (int64)(0 - mag);
   } else {
     *out = (int64)mag;
@@ -381,26 +310,13 @@ export fn rz_str_parse_int(s: string, out: int64*) -> bool {
   return true;
 }
 
-/// Lenient wrapper over rz_str_parse_int for trusted input (argv, constants):
-/// the same grammar, but any failure (malformed or out of range) returns -1,
-/// which is indistinguishable from a real -1. Use rz_str_parse_int on anything
-/// a client sent.
-///
-/// in:      s  the text; borrowed
 /// returns: the value, or -1 on any error
-/// owns:    nothing
-/// thread:  any
-/// example:
-///   var port: int32 = (int32)rz_str_to_int(rz_str_from_c(argv[1]));
 export fn rz_str_to_int(s: string) -> int64 {
   var v: int64 = 0;
   if (!rz_str_parse_int(s, &v)) { return -1; }
   return v;
 }
 
-// Reads a decimal number that starts at `from`, stopping at the first
-// non-digit. Returns the count of digits consumed and writes the value
-// through out.
 export fn rz_str_scan_int(s: string, from: int64, out: int64*) -> int64 {
   var i: int64 = from;
   var v: int64 = 0;
@@ -491,10 +407,6 @@ export fn rz_hex_buf(v: uint64, buf: uint8*, cap: int64) -> string {
   return rz_str_view(buf, len);
 }
 
-// ---------------------------------------------------------------------------
-// Splitting
-// ---------------------------------------------------------------------------
-
 export struct RzStrList {
   items: string*;
   len: int64;
@@ -534,7 +446,6 @@ export fn rz_strlist_free(l: RzStrList*) {
   free(l);
 }
 
-// Split on one byte. Empty pieces are kept: "a,,b" has three pieces.
 export fn rz_str_split(s: string, sep: int32) -> RzStrList* {
   var out: RzStrList* = rz_strlist_new();
   var start: int64 = 0;
@@ -550,7 +461,6 @@ export fn rz_str_split(s: string, sep: int32) -> RzStrList* {
   return out;
 }
 
-// Split on a substring.
 export fn rz_str_split_str(s: string, sep: string) -> RzStrList* {
   var out: RzStrList* = rz_strlist_new();
   if ((int64)sep.length == 0) {
@@ -572,7 +482,6 @@ export fn rz_str_split_str(s: string, sep: string) -> RzStrList* {
   return out;
 }
 
-// Split on any run of spaces and tabs, dropping empty pieces.
 export fn rz_str_fields(s: string) -> RzStrList* {
   var out: RzStrList* = rz_strlist_new();
   var i: int64 = 0;
@@ -588,7 +497,6 @@ export fn rz_str_fields(s: string) -> RzStrList* {
   return out;
 }
 
-// Lines without terminators. A trailing newline does not add an empty line.
 export fn rz_str_lines(s: string) -> RzStrList* {
   var out: RzStrList* = rz_strlist_new();
   var start: int64 = 0;
@@ -613,10 +521,6 @@ export fn rz_str_lines(s: string) -> RzStrList* {
   }
   return out;
 }
-
-// ---------------------------------------------------------------------------
-// Growable byte buffer
-// ---------------------------------------------------------------------------
 
 export struct RzBuf {
   data: uint8*;
@@ -706,8 +610,6 @@ export fn rz_buf_cstr(b: RzBuf*) -> cstring {
 
 // Hands the bytes to the caller, who owns them. The buffer is gone.
 export fn rz_buf_take(b: RzBuf*) -> string {
-  // An empty result is the static empty string: rz_str_free skips length-0
-  // strings, so returning a length-0 view of the buffer would leak it.
   if (b->data == 0 || b->len == 0) {
     if (b->data != 0) { free(b->data); }
     free(b);
@@ -725,10 +627,6 @@ export fn rz_buf_free(b: RzBuf*) {
   }
   free(b);
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 @test fn t_raize_str_views() -> int32 {
   var s: string = "hello world";

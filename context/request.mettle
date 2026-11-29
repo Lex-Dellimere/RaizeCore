@@ -1,45 +1,14 @@
-// raize/context/request — the request value the parser fills and the router
-// reads.
-//
-// Ownership is the whole story here. Every string in RzRequest is a *borrowed
-// view*:
-//
-//   verb / target / header names and values / body   -> views into the
-//       connection receive buffer (body may also be a per-request malloc when
-//       Content-Length is larger than that buffer);
-//   path (decoded + normalized) and router params   -> views into the request
-//       arena, which is reset between requests.
-//
-// A view therefore dies when the request ends. Anything that must outlive the
-// request (a session, a log line) is copied with rz_str_dup or into the
-// arena. This is stated once, in the file header, and nowhere else pretends
-// otherwise.
-//
-// The header and parameter arrays are allocated from the request arena
-// (RzHeader* / RzParam* + count) rather than embedded: a Mettle struct field's
-// array extent must be a literal, and a pointer keeps RzRequest small enough
-// to live on one worker's stack.
+// raize/context/request: the request value the parser fills and the router
 
 import "std/mem";
 import "../str/str";
 import "arena";
 import "header";
-// Imported for their *public names*, not for use in this file: Mettle imports
-// are transitive, so a consumer of framework/context/context gets the query
-// and JSON accessors without the aggregator having to list every module.
 import "query";
 import "json";
 
-// Path parameters (router) and the query string both use this shape. A
-// request can hold RZ_MAX_PARAMS path params and finds query fields on demand
-// from `query` (no second array, no per-request cost for apps that never read
-// the query string).
 export const RZ_MAX_PARAMS: int32 = 16;
 
-// Hard ceiling for a request body. The connection loop reads a body larger
-// than its receive buffer into one per-request allocation, and that
-// allocation cannot exceed this: 1 MiB. A bigger Content-Length is a 413
-// before any of it is read.
 export const RZ_MAX_BODY: int64 = 1048576;
 
 export struct RzParam {
@@ -48,26 +17,23 @@ export struct RzParam {
 }
 
 export struct RzRequest {
-  verb: string;            // "GET", "POST", ... a view into the buffer
-  target: string;          // raw request-target, a view
-  path: string;            // decoded + normalized, arena-owned
-  query: string;           // raw query string (after '?'), a view
-  version_major: int32;    // always 1 in v1
-  version_minor: int32;    // 0 or 1
-  headers: RzHeader*;      // arena, RZ_MAX_HEADERS items
+  verb: string;
+  target: string;
+  path: string;
+  query: string;
+  version_major: int32;
+  version_minor: int32;
+  headers: RzHeader*;
   header_count: int32;
-  header_bytes: int64;     // bytes of field lines seen (bounded, see header.mettle)
-  body: string;            // view (buffer or per-request allocation)
-  body_len: int64;         // parsed Content-Length (0 when absent)
-  head_len: int64;         // bytes of request-line + headers + CRLFCRLF
-  params: RzParam*;        // arena, RZ_MAX_PARAMS items
+  header_bytes: int64;
+  body: string;
+  body_len: int64;
+  head_len: int64;
+  params: RzParam*;
   param_count: int32;
-  keepalive: bool;         // final decision, after Connection processing
+  keepalive: bool;
 }
 
-// Zeroes the request and carves its header/parameter arrays out of the arena.
-// The arena must have been reset for this request first. Returns false when
-// the arena is exhausted, which the connection loop reports as 431.
 export fn rz_request_init(req: RzRequest*, arena: RzArena*) -> bool {
   if (req == 0 || arena == 0) { return false; }
   memset((rawptr)req, 0, sizeof(RzRequest));
@@ -80,8 +46,6 @@ export fn rz_request_init(req: RzRequest*, arena: RzArena*) -> bool {
   return true;
 }
 
-// Clears the parsed state but keeps the (arena-owned) arrays in place. Used
-// when a request has to be re-parsed after more bytes arrive.
 export fn rz_request_reset(req: RzRequest*) {
   if (req == 0) { return; }
   var headers: RzHeader* = req->headers;
@@ -93,10 +57,6 @@ export fn rz_request_reset(req: RzRequest*) {
   req->version_minor = 1;
   req->keepalive = true;
 }
-
-// ---------------------------------------------------------------------------
-// Header accessors
-// ---------------------------------------------------------------------------
 
 export fn rz_req_header(req: RzRequest*, name: string) -> string {
   if (req == 0) { return rz_str_empty(); }
@@ -123,10 +83,6 @@ export fn rz_req_header_at(req: RzRequest*, i: int32) -> RzHeader {
   return req->headers[i];
 }
 
-// ---------------------------------------------------------------------------
-// Verb / media type
-// ---------------------------------------------------------------------------
-
 export fn rz_req_verb_is(req: RzRequest*, verb: string) -> bool {
   if (req == 0) { return false; }
   return rz_str_eq(req->verb, verb);
@@ -136,8 +92,6 @@ export fn rz_req_is_get(req: RzRequest*) -> bool { return rz_req_verb_is(req, "G
 export fn rz_req_is_post(req: RzRequest*) -> bool { return rz_req_verb_is(req, "POST"); }
 export fn rz_req_is_head(req: RzRequest*) -> bool { return rz_req_verb_is(req, "HEAD"); }
 
-// The media type of the body, lowercased prefix before ';' with OWS trimmed
-// ("application/json; charset=utf-8" -> "application/json"). View, not owned.
 export fn rz_req_media_type(req: RzRequest*) -> string {
   var ct: string = rz_req_header(req, "content-type");
   var semi: int64 = rz_str_find_byte(ct, 59);
@@ -152,13 +106,8 @@ export fn rz_req_is_json(req: RzRequest*) -> bool {
   if (rz_str_eq_ci(mt, "application/json")) { return true; }
   var n: int64 = (int64)mt.length;
   if (n < 5) { return false; }
-  // "+json" structured suffix (application/geo+json and friends)
   return rz_str_eq_ci(rz_str_sub(mt, n - 5, n), "+json");
 }
-
-// ---------------------------------------------------------------------------
-// Path params (the router writes these)
-// ---------------------------------------------------------------------------
 
 export fn rz_req_param_set(req: RzRequest*, name: string, value: string) -> bool {
   if (req == 0) { return false; }
@@ -191,10 +140,6 @@ export fn rz_req_param_at(req: RzRequest*, i: int32) -> RzParam {
   if (i >= req->param_count) { return empty; }
   return req->params[i];
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 @test fn t_rz_request_init_and_headers() -> int32 {
   var arena: RzArena* = rz_arena_new();
@@ -236,7 +181,6 @@ export fn rz_req_param_at(req: RzRequest*, i: int32) -> RzParam {
   if (!rz_str_eq(rz_req_param(&req, "id"), "42")) { rz_arena_free(arena); return 5; }
   if (!rz_str_eq(rz_req_param_at(&req, 1).value, "hello-world")) { rz_arena_free(arena); return 6; }
   if (rz_req_param(&req, "nope").length != 0) { rz_arena_free(arena); return 7; }
-  // The array is bounded: the 17th param is refused, not grown.
   var i: int32 = 2;
   while (i < RZ_MAX_PARAMS) {
     if (!rz_req_param_set(&req, "p", "v")) { rz_arena_free(arena); return 8; }
@@ -259,7 +203,6 @@ export fn rz_req_param_at(req: RzRequest*, i: int32) -> RzParam {
   return 0;
 }
 
-// Small helper so the verb test needs no arena.
 fn rz_request_reset_sanity(req: RzRequest*) -> bool {
   memset((rawptr)req, 0, sizeof(RzRequest));
   return true;

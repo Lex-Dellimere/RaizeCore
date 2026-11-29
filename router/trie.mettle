@@ -1,31 +1,9 @@
-// raize/router/trie — the static trie: nodes, lifecycle and registration.
-//
-// The data half of the router: one RzRouter owns two startup allocations (the
-// node table and the pattern/name arena) and nothing else, so matching never
-// allocates. The split is trie (this file: constants, RzNode/RzLink/RzSlot/
-// RzRouter/RzGroup, method bits, new/free/add, the registration errors),
-// match (decode + match + dispatch), group (prefix handles) and router (the
-// facade the framework imports).
-//
-// Construction is startup-only and single-threaded; nothing here runs per
-// request. Every pattern segment and param name is copied into the router's
-// arena, so the caller's buffer may die at once. A nonzero rz_router_add
-// return is a startup failure: the trie may be partly built, so refuse to
-// serve rather than keep registering.
-//
-// Capacities (exceeding any is the listed startup error, never growth):
-//   RZ_MAX_ROUTES 256 registrations, RZ_MAX_NODES 1024, RZ_MAX_LINKS 64
-//   children per node, RZ_MAX_SEGS 32 segments (trie depth),
-//   RZ_MAX_PATTERN_BYTES 16384 of owned copies, RZ_MAX_GROUPS 32 handles.
+// raize/router/trie: the static trie: nodes, lifecycle and registration.
 
 import "std/mem";
 import "../str/str";
 import "../context/context";
 import "../core/status";
-
-// ---------------------------------------------------------------------------
-// Capacities
-// ---------------------------------------------------------------------------
 
 export const RZ_MAX_ROUTES: int32 = 256;
 export const RZ_MAX_NODES: int32 = 1024;
@@ -35,23 +13,17 @@ export const RZ_MAX_GROUPS: int32 = 32;
 export const RZ_MAX_PATTERN_BYTES: int64 = 16384;
 export const RZ_MAX_PATH: int64 = 2048;
 
-// Registration detail codes, kept in RzRouter.last_error (rz_router_error,
-// rz_router_strerror). RZ_OK (0) means no error. The public results of
-// rz_router_add / rz_group_add are the shared status vocabulary
-// (framework/core/status); rz_router_status maps a detail onto it.
-export const RZ_ROUTER_E_CAPACITY: int32 = 1;       // -> RZ_E_FULL
-export const RZ_ROUTER_E_DUPLICATE: int32 = 2;      // -> RZ_E_CONFLICT
-export const RZ_ROUTER_E_NAME_CONFLICT: int32 = 3;  // -> RZ_E_CONFLICT (param/wildcard name)
-export const RZ_ROUTER_E_PATTERN: int32 = 4;        // -> RZ_E_INVALID
-export const RZ_ROUTER_E_METHOD: int32 = 5;         // -> RZ_E_INVALID
+export const RZ_ROUTER_E_CAPACITY: int32 = 1;
+export const RZ_ROUTER_E_DUPLICATE: int32 = 2;
+export const RZ_ROUTER_E_NAME_CONFLICT: int32 = 3;
+export const RZ_ROUTER_E_PATTERN: int32 = 4;
+export const RZ_ROUTER_E_METHOD: int32 = 5;
 
-// Node kinds. The numeric order *is* the match priority.
 export const RZ_KIND_ROOT: int32 = 0;
 export const RZ_KIND_EXACT: int32 = 1;
 export const RZ_KIND_PARAM: int32 = 2;
 export const RZ_KIND_WILDCARD: int32 = 3;
 
-// Method bits. Slot index in RzNode.slots is the bit position.
 export const RZ_METHOD_SLOTS: int32 = 9;
 export const RZ_BIT_GET: int32 = 1;
 export const RZ_BIT_HEAD: int32 = 2;
@@ -63,10 +35,6 @@ export const RZ_BIT_OPTIONS: int32 = 64;
 export const RZ_BIT_CONNECT: int32 = 128;
 export const RZ_BIT_TRACE: int32 = 256;
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 export struct RzLink {
   node: int32;
   kind: int32;
@@ -76,8 +44,6 @@ export struct RzSlot {
   h: fn(RzContext*) -> int32;
 }
 
-// One trie node. `seg` holds the exact segment text, `name` the param or
-// wildcard name; both are views into the router's pattern arena.
 export struct RzNode {
   seg: string;
   name: string;
@@ -106,10 +72,6 @@ export struct RzRouter {
   path_decoded: bool;
   last_error: int32;
 }
-
-// ---------------------------------------------------------------------------
-// Methods
-// ---------------------------------------------------------------------------
 
 export fn rz_method_bit(m: string) -> int32 {
   if (rz_str_eq(m, "GET")) { return RZ_BIT_GET; }
@@ -147,10 +109,6 @@ export fn rz_slot_of(bit: int32) -> int32 {
   }
   return -1;
 }
-
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
 
 export fn rz_router_new() -> RzRouter* {
   var rt: RzRouter* = new RzRouter;
@@ -191,8 +149,6 @@ export fn rz_router_free(rt: RzRouter*) {
   free(rt);
 }
 
-// Tells the router the paths it will see are already decoded and normalized
-// by the server's parser, so it must not decode them again.
 export fn rz_router_set_path_decoded(rt: RzRouter*, decoded: bool) {
   if (rt == 0) { return; }
   rt->path_decoded = decoded;
@@ -213,7 +169,6 @@ export fn rz_router_error(rt: RzRouter*) -> int32 {
   return rt->last_error;
 }
 
-// Maps a registration detail code onto the shared status vocabulary.
 export fn rz_router_status(detail: int32) -> int32 {
   if (detail == RZ_OK) { return RZ_OK; }
   if (detail == RZ_ROUTER_E_CAPACITY) { return RZ_E_FULL; }
@@ -223,10 +178,6 @@ export fn rz_router_status(detail: int32) -> int32 {
   if (detail == RZ_ROUTER_E_METHOD) { return RZ_E_INVALID; }
   return RZ_E_USAGE;
 }
-
-// ---------------------------------------------------------------------------
-// Registration
-// ---------------------------------------------------------------------------
 
 // A view into the node arena. Failure (arena full) returns false.
 export fn rz_arena_dup(rt: RzRouter*, s: string, out: string*) -> bool {
@@ -249,8 +200,6 @@ fn rz_add_fail(rt: RzRouter*, detail: int32) -> int32 {
   return rz_router_status(detail);
 }
 
-// Inserts a link keeping the children sorted by kind, which is the match
-// priority (exact < param < wildcard). Stable inside a kind: creation order.
 fn rz_child_insert(rt: RzRouter*, node: int32, child: int32, kind: int32) {
   var count: int32 = rt->nodes[node].child_count;
   var at: int32 = count;
@@ -272,8 +221,6 @@ fn rz_child_insert(rt: RzRouter*, node: int32, child: int32, kind: int32) {
   rt->nodes[node].child_count = count + 1;
 }
 
-// Registers one method+pattern pair. The pattern string is copied segment by
-// segment into router-owned memory, so `pattern` may be freed on return.
 export fn rz_router_add(rt: RzRouter*, verb: string, pattern: string, h: fn(RzContext*) -> int32) -> int32 {
   if (rt == 0) { return RZ_E_USAGE; }
   var bit: int32 = rz_method_bit(verb);
@@ -283,7 +230,6 @@ export fn rz_router_add(rt: RzRouter*, verb: string, pattern: string, h: fn(RzCo
   if (rz_str_find_byte(pattern, 63) >= 0) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
   if (rz_str_find_byte(pattern, 35) >= 0) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
 
-  // Split and classify, refusing everything the matcher could only guess at.
   var segs: string[RZ_MAX_SEGS];
   var kinds: int32[RZ_MAX_SEGS];
   var nsegs: int32 = 0;
@@ -306,9 +252,6 @@ export fn rz_router_add(rt: RzRouter*, verb: string, pattern: string, h: fn(RzCo
         if (rz_str_find_byte(seg, 58) >= 0) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
         if (rz_str_find_byte(seg, 42) >= 0) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
       } else {
-        // An empty exact segment is either "//" (ambiguous) or the trailing
-        // slash marker this loop never reaches; "." and ".." are refused
-        // because the matcher refuses them in paths.
         if ((int64)seg.length == 0) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
         if (rz_str_eq(seg, ".")) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
         if (rz_str_eq(seg, "..")) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
@@ -320,7 +263,6 @@ export fn rz_router_add(rt: RzRouter*, verb: string, pattern: string, h: fn(RzCo
       if (i >= n) { break; }
       i = i + 1;
       if (i >= n) {
-        // Trailing slash: a final empty exact segment, distinct from "/a".
         if (nsegs >= RZ_MAX_SEGS) { return rz_add_fail(rt, RZ_ROUTER_E_PATTERN); }
         segs[nsegs] = rz_str_empty();
         kinds[nsegs] = RZ_KIND_EXACT;
@@ -337,7 +279,6 @@ export fn rz_router_add(rt: RzRouter*, verb: string, pattern: string, h: fn(RzCo
     k = k + 1;
   }
 
-  // Walk or create.
   var node: int32 = 0;
   k = 0;
   while (k < nsegs) {

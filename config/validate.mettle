@@ -1,23 +1,4 @@
-// raize/config/validate — the startup checks, before any socket is bound.
-//
-// ## What is checked
-//
-//     port                 1..65535
-//     workers              1..64          (the @parallel runtime cap)
-//     max_body             1024..64 MiB   hard cap
-//     max_header_bytes     1024..RZ_MAX_HEADER_BYTES (8192, the parser cap)
-//     keepalive_max        >= 1
-//     read_timeout_ms      >= 1
-//     cache_max_age        >= 0
-//     allowed_origin       non-empty
-//     env                  non-empty
-//
-// trusted_proxy is checked when it is applied (an IPv4 address or unset).
-// Validation refuses after rz_config_freeze: a post-freeze call means the
-// startup ordering is wrong.
-//
-// Every message names the variable (RAIZE_*) and the allowed range, so an
-// operator can fix it from the log line alone.
+// raize/config/validate: the startup checks, before any socket is bound.
 
 import "std/mem";
 import "../str/str";
@@ -48,8 +29,6 @@ fn rz_cfg_bad_str(e: RzConfigErrors*, label: string, reason: string) {
   rz_cfg_err_add(e, i, reason);
 }
 
-// Runs every check, records every failure, and reports the first code through
-// `first`. Returns true when at least one check failed.
 fn rz_cfg_checks(c: RzConfig*, e: RzConfigErrors*, first: int32*) -> bool {
   var bad: bool = false;
 
@@ -102,8 +81,6 @@ fn rz_cfg_checks(c: RzConfig*, e: RzConfigErrors*, first: int32*) -> bool {
 }
 
 // Fills the error list with every failure. Returns 0 clean, -1 otherwise.
-// The list is NOT reset here, so a caller can accumulate env + validation
-// errors in one report.
 export fn rz_config_validate(c: RzConfig*, e: RzConfigErrors*) -> int32 {
   if (c == 0) { return RZ_CFG_E_ARGS; }
   if (c->frozen) { return RZ_CFG_E_FROZEN; }

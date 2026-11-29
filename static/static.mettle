@@ -1,31 +1,4 @@
-// raize/static — a bounded, traversal-safe file server for RzContext.
-//
-// It produces values only through the existing context types: the handler
-// fills ctx->resp (status, headers, body) with rz_resp_* helpers and never
-// touches a socket, never forks a Response type. HEAD is handled by the
-// server's serializer (it sends the headers and suppresses the body), so this
-// handler builds the full body exactly as for GET; Content-Length is therefore
-// correct on a HEAD response.
-//
-// Reads are capped. RZ_STATIC_MAX_BYTES is 8 MiB (the architecture review's
-// static in-memory cap); a file above it is refused with 413 after the cap is
-// crossed, never buffered to completion. The read is chunked through a stack
-// buffer and appended to the response body, so peak memory is the response
-// body (<= cap) plus 4 KiB, not 2x the file.
-//
-// ETag is a content hash, not (size, mtime): raize has no stat wrapper it can
-// call safely across platforms, and a hash also notices a same-size rewrite.
-// The value is `"<size-hex>-<fnv1a32-hex>"`, stable across processes. A
-// matching If-None-Match (weak comparison; `*` matches) produces 304 with an
-// empty body.
-//
-// Range requests are explicitly out of scope for this phase. A Range header is
-// ignored and the full body is returned with 200; Accept-Ranges is not
-// advertised, so no client is told a lie about byte ranges.
-//
-// Directories are 404, never a listing. Missing files are 404 with a small
-// text body. Traversal is refused twice: rz_static_rel_ok is lexical, then the
-// realpath result must be strictly inside the canonical root.
+// raize/static: a bounded, traversal-safe file server for RzContext.
 
 import "std/io";
 import "std/mem";
@@ -44,11 +17,10 @@ export const RZ_STATIC_CHUNK: int64 = 4096;
 export const RZ_STATIC_ETAG_MAX: int64 = 96;
 export const RZ_STATIC_CC_MAX: int64 = 64;
 
-// root and prefix are owned copies; free the whole value with one call.
 export struct RzStatic {
-  root: string;      // canonical (realpath'd), no trailing '/'
-  prefix: string;    // "" or "/mount" without a trailing '/'
-  max_age: int32;    // seconds, >= 0
+  root: string;
+  prefix: string;
+  max_age: int32;  // seconds, >= 0
 }
 
 fn rz_static_copy_cstr(s: string, buf: uint8*, cap: int64) -> bool {
@@ -63,9 +35,6 @@ fn rz_static_copy_cstr(s: string, buf: uint8*, cap: int64) -> bool {
   return true;
 }
 
-// Owned copy that reports failure with a null view, so a later
-// rz_str_free never sees a string literal. (rz_str_dup returns an empty
-// literal on malloc failure, which is not safe to free.)
 fn rz_static_dup(s: string) -> string {
   var n: int64 = (int64)s.length;
   var p: uint8* = (uint8*)malloc(n + 1);
@@ -91,9 +60,6 @@ fn rz_static_cstr_len(p: cstring, cap: int64) -> int64 {
   return n;
 }
 
-// Resolves `root` once, at startup, so every request compares against the same
-// canonical string. Returns 0 (and allocates nothing) when root is not a
-// directory that exists.
 export fn rz_static_new(root: string, prefix: string, max_age: int32) -> RzStatic* {
   var rn: int64 = (int64)root.length;
   if (rn <= 0 || rn > RZ_STATIC_MAX_ROOT) { return 0; }
@@ -135,10 +101,6 @@ export fn rz_static_free(st: RzStatic*) {
   free((rawptr)st);
 }
 
-// ---------------------------------------------------------------------------
-// Cache metadata
-// ---------------------------------------------------------------------------
-
 export fn rz_static_cache_control(max_age: int32, buf: uint8*, cap: int64) -> string {
   var lit: string = "public, max-age=";
   var ln: int64 = (int64)lit.length;
@@ -155,8 +117,6 @@ export fn rz_static_cache_control(max_age: int32, buf: uint8*, cap: int64) -> st
   return rz_str_view(buf, o);
 }
 
-// `"<size-hex>-<hash-hex>"` into caller storage. Deterministic: same bytes and
-// size give the same tag in every process, which is what a validator needs.
 export fn rz_static_etag(size: int64, hash: uint64, buf: uint8*, cap: int64) -> string {
   if (buf == 0 || cap < 16) { return rz_str_empty(); }
   var tmp: uint8[24];
@@ -177,9 +137,6 @@ export fn rz_static_etag(size: int64, hash: uint64, buf: uint8*, cap: int64) -> 
   return rz_str_view(buf, o);
 }
 
-// If-None-Match is a comma list. Comparison is weak (RFC 9110 §13.1.2): an
-// optional `W/` on either side is ignored, and `*` matches any existing
-// representation. No tag means no match.
 export fn rz_static_etag_match(header: string, etag: string) -> bool {
   if (etag.length == 0) { return false; }
   var n: int64 = (int64)header.length;
@@ -215,10 +172,6 @@ export fn rz_static_etag_match(header: string, etag: string) -> bool {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// Responses
-// ---------------------------------------------------------------------------
-
 fn rz_static_fail(ctx: RzContext*, status: int32, body: string) -> int32 {
   rz_resp_text(ctx->resp, status, body);
   ctx->status = status;
@@ -226,14 +179,10 @@ fn rz_static_fail(ctx: RzContext*, status: int32, body: string) -> int32 {
 }
 
 fn rz_static_405(ctx: RzContext*) -> int32 {
-  // HEAD is dispatched as a GET fallback by the router, so both are allowed.
   rz_resp_header_set(ctx->resp, "Allow", "GET, HEAD");
   return rz_static_fail(ctx, 405, "method not allowed\n");
 }
 
-// Serves one relative path. Public so an app that already extracted a
-// wildcard param can pass it directly; rz_static_handle computes it from the
-// mount prefix and is the usual entry point.
 export fn rz_static_serve(st: RzStatic*, ctx: RzContext*, rel: string) -> int32 {
   if (st == 0 || ctx == 0 || ctx->req == 0 || ctx->resp == 0) { return 500; }
   if (ctx->resp->body == 0) { return 500; }
@@ -247,7 +196,6 @@ export fn rz_static_serve(st: RzStatic*, ctx: RzContext*, rel: string) -> int32 
   var flen: int64 = rz_static_join(st->root, rel, &full[0], RZ_STATIC_MAX_PATH);
   if (flen < 0) { return rz_static_fail(ctx, 404, "not found\n"); }
 
-  // Resolve symlinks and confirm the target is still under the canonical root.
   var resolved: uint8[4096];
   var rp: cstring = realpath((cstring)&full[0], (cstring)&resolved[0]);
   if (rp == 0) { return rz_static_fail(ctx, 404, "not found\n"); }
@@ -256,7 +204,7 @@ export fn rz_static_serve(st: RzStatic*, ctx: RzContext*, rel: string) -> int32 
     return rz_static_fail(ctx, 404, "not found\n");
   }
   if (mettle_dir_exists((cstring)&resolved[0]) != 0) {
-    return rz_static_fail(ctx, 404, "not found\n");   // no directory listing
+    return rz_static_fail(ctx, 404, "not found\n");
   }
 
   var fp: cstring = fopen((cstring)&resolved[0], "rb");
@@ -294,7 +242,7 @@ export fn rz_static_serve(st: RzStatic*, ctx: RzContext*, rel: string) -> int32 
 
   var inm: string = rz_req_header(ctx->req, "if-none-match");
   if (rz_static_etag_match(inm, etag)) {
-    if (resp->body != 0) { resp->body->len = 0; }   // 304 carries no body
+    if (resp->body != 0) { resp->body->len = 0; }
     resp->status = 304;
     ctx->status = 304;
     return 304;
@@ -306,8 +254,6 @@ export fn rz_static_serve(st: RzStatic*, ctx: RzContext*, rel: string) -> int32 
   return 200;
 }
 
-// The mount-prefix entry point: strips st->prefix from req->path and serves
-// the remainder. A request exactly equal to the prefix (a directory) is 404.
 export fn rz_static_handle(st: RzStatic*, ctx: RzContext*) -> int32 {
   if (st == 0 || ctx == 0 || ctx->req == 0 || ctx->resp == 0) { return 500; }
   var path: string = ctx->req->path;
@@ -320,9 +266,6 @@ export fn rz_static_handle(st: RzStatic*, ctx: RzContext*) -> int32 {
       return rz_static_fail(ctx, 404, "not found\n");
     }
     off = pn;
-    // The prefix must end on a segment boundary: "/static" must not capture
-    // "/staticX/foo". (The router would not dispatch that path here, but this
-    // entry point is public and must not depend on the router for safety.)
     if (off < plen && path.chars[off] != 47) {
       return rz_static_fail(ctx, 404, "not found\n");
     }

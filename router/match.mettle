@@ -1,22 +1,4 @@
-// raize/router/match — one request: decode, match, dispatch.
-//
-// Nothing here allocates. Matching walks the trie in place with an explicit
-// frame stack (max RZ_MAX_SEGS deep) and backtracks, so a failed exact branch
-// still falls back to the :param branch at the same node. trie.mettle stores
-// children in priority order, so a linear scan is exactly "exact, then
-// :param, then *wildcard".
-//
-// Decoding (the default; rz_router_set_path_decoded(rt, false)) percent-
-// decodes, collapses runs of '/', then refuses NUL, "." and ".." with 400, so
-// "%2e%2e" is rejected *after* decoding. "%2F" stays encoded: decoding it
-// would turn data into a path separator. With path_decoded = true the server
-// already decoded, so this file only re-checks structure and never decodes
-// twice. Param values are views into req->path (arena, whole request) or, in
-// fallback mode, into this call's stack scratch (handler-scoped only); the
-// router never mutates req->path.
-//
-// Dispatch mirrors the returned status into ctx->status and resp->status and
-// builds no error body (middleware's/server's job).
+// raize/router/match: one request: decode, match, dispatch.
 
 import "../str/str";
 import "../context/context";
@@ -46,12 +28,6 @@ fn rz_put(buf: uint8*, cap: int64, n: int64, s: string) -> int64 {
   return n + m;
 }
 
-// Builds the Allow header value for a *registered-method bitmask*, in the
-// canonical order GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS, CONNECT, TRACE.
-// Nothing is synthesised: a GET-only route answers "GET", not "GET, HEAD" —
-// HEAD is dispatched as a GET fallback (see the file header) but Allow
-// advertises what was registered. Returns a view into buf (caller-owned); a
-// 96-byte buffer holds every combination.
 export fn rz_router_allow(mask: int32, buf: uint8*, cap: int64) -> string {
   var m: int32 = mask;
   var n: int64 = 0;
@@ -68,10 +44,6 @@ export fn rz_router_allow(mask: int32, buf: uint8*, cap: int64) -> string {
   return rz_str_view(buf, n);
 }
 
-// ---------------------------------------------------------------------------
-// Decoding and normalization
-// ---------------------------------------------------------------------------
-
 fn rz_hex_val(c: uint8) -> int32 {
   var v: int32 = (int32)c;
   if (v >= 48 && v <= 57) { return v - 48; }
@@ -80,9 +52,6 @@ fn rz_hex_val(c: uint8) -> int32 {
   return -1;
 }
 
-// Percent-decodes src into dst, collapsing runs of '/' to one. "%2F" is left
-// encoded (three literal bytes) so it can never become a separator. Returns
-// the decoded length, or -1 for a bad escape or a NUL byte.
 fn rz_decode_path(src: string, dst: uint8*, cap: int64) -> int64 {
   var n: int64 = (int64)src.length;
   var o: int64 = 0;
@@ -97,7 +66,6 @@ fn rz_decode_path(src: string, dst: uint8*, cap: int64) -> int64 {
       var v: int32 = hi * 16 + lo;
       if (v == 0) { return -1; }
       if (v == 47) {
-        // Keep "%2F" verbatim: decoding it would change the path structure.
         if (o + 3 > cap) { return -1; }
         dst[o] = 37;
         dst[o + 1] = src.chars[i + 1];
@@ -125,7 +93,6 @@ fn rz_decode_path(src: string, dst: uint8*, cap: int64) -> int64 {
   return o;
 }
 
-// First segment of a path. "/" and "" have none.
 fn rz_cursor_first(path: string) -> RzCursor {
   var c: RzCursor;
   c.off = 0;
@@ -144,7 +111,6 @@ fn rz_cursor_first(path: string) -> RzCursor {
   return c;
 }
 
-// The segment after cur. A trailing slash yields one final empty segment.
 fn rz_cursor_next(path: string, cur: RzCursor) -> RzCursor {
   var c: RzCursor;
   c.start = 0;
@@ -180,8 +146,6 @@ fn rz_seg_eq(path: string, cur: RzCursor, seg: string) -> bool {
   return true;
 }
 
-// Refuses NUL, "." and ".." segments. Called on every request, decoded or
-// not, so a server that pre-decodes cannot smuggle "../" past the router.
 fn rz_path_sane(path: string) -> bool {
   var n: int64 = (int64)path.length;
   var i: int64 = 0;
@@ -200,13 +164,6 @@ fn rz_path_sane(path: string) -> bool {
   return true;
 }
 
-// ---------------------------------------------------------------------------
-// Matching
-// ---------------------------------------------------------------------------
-
-// Walks the trie with backtracking. Children are stored in priority order, so
-// a linear scan per node is exactly "exact, then :param, then *wildcard".
-// Captures are recorded and rolled back with the frames.
 fn rz_trie_match(rt: RzRouter*, path: string, cap_node: int32*, cap_start: int64*, cap_len: int64*) -> RzMatch {
   var res: RzMatch;
   res.node = -1;
@@ -304,24 +261,16 @@ fn rz_trie_match(rt: RzRouter*, path: string, cap_node: int32*, cap_start: int64
   return res;
 }
 
-// ---------------------------------------------------------------------------
-// Dispatch
-// ---------------------------------------------------------------------------
-
 fn rz_fail(ctx: RzContext*, code: int32) -> int32 {
   ctx->status = code;
   if (ctx->resp != 0) { ctx->resp->status = code; }
   return code;
 }
 
-// The entry point the server/middleware layer calls. Matches, fills params,
-// dispatches the handler and returns its status. 400/404/405/414/500 are
-// returned as statuses; the body is the caller's business.
 export fn rz_router_handle_path(rt: RzRouter*, ctx: RzContext*, raw_path: string) -> int32 {
   if (ctx != 0) { ctx->status = 0; }
   if (rt == 0 || ctx == 0 || ctx->req == 0) { return 500; }
   var req: RzRequest* = ctx->req;
-  // Nothing is carried between requests on a keep-alive connection.
   req->param_count = 0;
   var cap: int32 = 0;
   if (req->params != 0) { cap = RZ_MAX_PARAMS; }
@@ -357,9 +306,6 @@ export fn rz_router_handle_path(rt: RzRouter*, ctx: RzContext*, raw_path: string
     var abuf: uint8[96];
     var allow: string = rz_router_allow(have, &abuf[0], 96);
     if (ctx->resp != 0) {
-      // The value is built from method names, so it can never fail the CRLF
-      // guard; a full header table (-2) leaves the 405 without Allow rather
-      // than turning a protocol answer into a 500.
       rz_resp_header_set(ctx->resp, "Allow", allow);
     }
     return rz_fail(ctx, 405);

@@ -1,15 +1,4 @@
-// raize/context/date — the one `Date:` formatter.
-//
-// Every response carries `Date` (RFC 9110 §6.6.1) and `Last-Modified` needs
-// the same formatting, so it is written once, here, as a pure function over an
-// epoch second. The clock is a separate one-line call so the formatter itself
-// stays testable in the interpreter (which has no clock).
-//
-// Format: IMF-fixdate, always GMT, always English:
-//     Sun, 06 Nov 1994 08:49:37 GMT
-//
-// The civil-from-days arithmetic is Howard Hinnant's (proleptic Gregorian,
-// exact for the whole int64 range we can reach), not a table.
+// raize/context/date: the one `Date:` formatter.
 
 import "../str/str";
 
@@ -40,9 +29,6 @@ fn rz_date_put4(buf: uint8*, at: int64, v: int64) {
   buf[at + 3] = (uint8)(48 + v % 10);
 }
 
-// Writes "Sun, 06 Nov 1994 08:49:37 GMT" into buf (29 bytes + NUL) and returns
-// the view. On a short buffer it returns the empty string rather than a
-// truncated date.
 export fn rz_http_date(buf: uint8*, cap: int64, now_secs: int64) -> string {
   var epoch_secs: int64 = now_secs;
   if (buf == 0 || cap < 30) { return rz_str_empty(); }
@@ -93,8 +79,8 @@ export fn rz_http_date(buf: uint8*, cap: int64, now_secs: int64) -> string {
   buf[0] = dn.chars[0];
   buf[1] = dn.chars[1];
   buf[2] = dn.chars[2];
-  buf[3] = 44;   // ,
-  buf[4] = 32;   // space
+  buf[3] = 44;
+  buf[4] = 32;
   rz_date_put2(buf, 5, d);
   buf[7] = 32;
   var mn: string = months[m - 1];
@@ -110,9 +96,9 @@ export fn rz_http_date(buf: uint8*, cap: int64, now_secs: int64) -> string {
   buf[22] = 58;
   rz_date_put2(buf, 23, sod % 60);
   buf[25] = 32;
-  buf[26] = 71;  // G
-  buf[27] = 77;  // M
-  buf[28] = 84;  // T
+  buf[26] = 71;
+  buf[27] = 77;
+  buf[28] = 84;
   buf[29] = 0;
   return rz_str_view(buf, 29);
 }
@@ -120,7 +106,6 @@ export fn rz_http_date(buf: uint8*, cap: int64, now_secs: int64) -> string {
 @test fn t_rz_http_date() -> int32 {
   var buf: uint8[32];
   if (!rz_str_eq(rz_http_date(&buf[0], 32, 0), "Thu, 01 Jan 1970 00:00:00 GMT")) { return 1; }
-  // 784111777 = Sun, 06 Nov 1994 08:49:37 GMT (the RFC's own example)
   if (!rz_str_eq(rz_http_date(&buf[0], 32, 784111777), "Sun, 06 Nov 1994 08:49:37 GMT")) { return 2; }
   if (!rz_str_eq(rz_http_date(&buf[0], 32, 1700000000), "Tue, 14 Nov 2023 22:13:20 GMT")) { return 3; }
   if (!rz_str_eq(rz_http_date(&buf[0], 32, 951782400), "Tue, 29 Feb 2000 00:00:00 GMT")) { return 4; }

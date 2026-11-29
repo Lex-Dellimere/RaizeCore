@@ -1,25 +1,9 @@
-// raize/router/group — registration handles for a shared path prefix.
-//
-// rz_router_group(prefix) writes a prefix once and hands back a handle;
-// rz_group_add(g, verb, path, h) joins the two so a group of routes never
-// repeats the prefix. The join can never produce "//": "/api/" + "/users",
-// "/api" + "users" and "" + "/root" all become one path, and the joined
-// pattern is what duplicate detection in trie.mettle sees.
-//
-// RZ_MAX_GROUPS handles per router, handed out once and never reused: a stale
-// RzGroup* must stay inert, and a recycled slot would make it
-// indistinguishable from the new handle. rz_group_end retires a handle for
-// good (its slot is not returned). Registration is startup-only.
+// raize/router/group: registration handles for a shared path prefix.
 
 import "std/mem";
 import "../str/str";
 import "trie";
 
-// ---------------------------------------------------------------------------
-// Groups
-// ---------------------------------------------------------------------------
-
-// Joins a group prefix and a route path without ever producing "//".
 fn rz_path_join(prefix: string, path: string) -> string {
   var pn: int64 = (int64)prefix.length;
   var sn: int64 = (int64)path.length;
@@ -59,8 +43,6 @@ fn rz_path_join(prefix: string, path: string) -> string {
   return rz_str_view(out, o);
 }
 
-// A registration handle for a prefix. Capacity RZ_MAX_GROUPS; 0 means the
-// prefix was malformed or the router is out of group slots.
 export fn rz_router_group(rt: RzRouter*, prefix: string) -> RzGroup* {
   if (rt == 0) { return 0; }
   var pn: int64 = (int64)prefix.length;
@@ -68,9 +50,6 @@ export fn rz_router_group(rt: RzRouter*, prefix: string) -> RzGroup* {
     rt->last_error = RZ_ROUTER_E_PATTERN;
     return 0;
   }
-  // Slots are handed out once and never reused: a stale RzGroup* must stay
-  // inert, and a reused slot would make it indistinguishable from the new
-  // handle. The routing table is static, so a group per process is enough.
   var slot: int32 = rt->group_used;
   if (slot >= RZ_MAX_GROUPS) {
     rt->last_error = RZ_ROUTER_E_CAPACITY;

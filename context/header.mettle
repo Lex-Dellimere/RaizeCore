@@ -1,23 +1,5 @@
-// raize/context/header — HTTP field rules, bounded header lookup, and the
-// hard caps the rest of the framework measures itself against.
-//
-// This module is pure: no sockets, no globals, no allocation. It is the layer
-// the parser and every response writer share so that "is this a legal header
-// name" has exactly one answer in the codebase.
-//
-// Bounds (all of them are the contract):
-//
-//   RZ_MAX_HEADERS        64 headers in a request      -> 431
-//   RZ_MAX_HEADER_BYTES   8192 bytes of header block   -> 431
-//   RZ_MAX_REQUEST_LINE   4096 bytes incl. CRLF        -> 414
-//   RZ_MAX_TARGET         2048 bytes of request-target -> 414
-//   RZ_MAX_METHOD         16 bytes of verb             -> 400
-//   RZ_MAX_RESP_HEADERS    16 headers in a response     -> -2 from header_set
-//
-// A *request* header array is allocated from the request arena (RzHeader* +
-// count) because a Mettle struct field's array extent must be a literal and
-// RzRequest must stay small; a *response* header array is an embedded
-// RzHeader[16] literal inside RzResponse.
+// raize/context/header: HTTP field rules, bounded header lookup, and the hard caps the rest of the framework measures itself against.
+// It is pure: no sockets, no globals, no allocation.
 
 import "../str/str";
 
@@ -28,26 +10,25 @@ export const RZ_MAX_TARGET: int64 = 2048;
 export const RZ_MAX_METHOD: int32 = 16;
 export const RZ_MAX_RESP_HEADERS: int32 = 16;
 
-// tchar from RFC 9110 §5.6.2: the characters legal in a field name / method.
 export fn rz_char_is_tchar(c: int32) -> bool {
-  if (c >= 48 && c <= 57) { return true; }                 // 0-9
-  if (c >= 65 && c <= 90) { return true; }                 // A-Z
-  if (c >= 97 && c <= 122) { return true; }                // a-z
-  if (c == 33) { return true; }                            // !
-  if (c == 35) { return true; }                            // #
-  if (c == 36) { return true; }                            // $
-  if (c == 37) { return true; }                            // %
-  if (c == 38) { return true; }                            // &
-  if (c == 39) { return true; }                            // '
-  if (c == 42) { return true; }                            // *
-  if (c == 43) { return true; }                            // +
-  if (c == 45) { return true; }                            // -
-  if (c == 46) { return true; }                            // .
-  if (c == 94) { return true; }                            // ^
-  if (c == 95) { return true; }                            // _
-  if (c == 96) { return true; }                            // `
-  if (c == 124) { return true; }                           // |
-  if (c == 126) { return true; }                           // ~
+  if (c >= 48 && c <= 57) { return true; }
+  if (c >= 65 && c <= 90) { return true; }
+  if (c >= 97 && c <= 122) { return true; }
+  if (c == 33) { return true; }
+  if (c == 35) { return true; }
+  if (c == 36) { return true; }
+  if (c == 37) { return true; }
+  if (c == 38) { return true; }
+  if (c == 39) { return true; }
+  if (c == 42) { return true; }
+  if (c == 43) { return true; }
+  if (c == 45) { return true; }
+  if (c == 46) { return true; }
+  if (c == 94) { return true; }
+  if (c == 95) { return true; }
+  if (c == 96) { return true; }
+  if (c == 124) { return true; }
+  if (c == 126) { return true; }
   return false;
 }
 
@@ -65,8 +46,6 @@ export fn rz_header_name_ok(name: string) -> bool {
   return true;
 }
 
-// A field value may not contain CR, LF or NUL: that is the response-splitting
-// guard, enforced at set time in every path (parser and handler alike).
 export fn rz_header_value_ok(value: string) -> bool {
   var n: int64 = (int64)value.length;
   var i: int64 = 0;
@@ -78,8 +57,6 @@ export fn rz_header_value_ok(value: string) -> bool {
   return true;
 }
 
-// Trim leading/trailing OWS (SP / HTAB) only. No other whitespace is legal in
-// a field value's edges.
 export fn rz_header_trim(value: string) -> string {
   var n: int64 = (int64)value.length;
   var start: int64 = 0;
@@ -95,10 +72,6 @@ export fn rz_header_trim(value: string) -> string {
   if (end <= start) { return rz_str_empty(); }
   return rz_str_sub(value, start, end);
 }
-
-// ---------------------------------------------------------------------------
-// Lookup over a (RzHeader*, count) pair
-// ---------------------------------------------------------------------------
 
 export struct RzHeader {
   name: string;
@@ -138,9 +111,6 @@ export fn rz_header_count_named(items: RzHeader*, count: int32, name: string) ->
   return seen;
 }
 
-// True when a comma-separated field value contains `token` (case-insensitive,
-// OWS trimmed). This is the only correct way to read `Connection`,
-// `Transfer-Encoding` and `Expect`.
 export fn rz_header_has_token(value: string, token: string) -> bool {
   var n: int64 = (int64)value.length;
   var start: int64 = 0;
@@ -160,19 +130,11 @@ export fn rz_header_has_token(value: string, token: string) -> bool {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// Validation of a whole header block (used by the parser and by tests)
-// ---------------------------------------------------------------------------
-
 export fn rz_header_pair_ok(name: string, value: string) -> bool {
   if (!rz_header_name_ok(name)) { return false; }
   if (!rz_header_value_ok(value)) { return false; }
   return true;
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 @test fn t_rz_header_name_rules() -> int32 {
   if (!rz_header_name_ok("Host")) { return 1; }
@@ -181,9 +143,6 @@ export fn rz_header_pair_ok(name: string, value: string) -> bool {
   if (rz_header_name_ok("Host ")) { return 4; }
   if (rz_header_name_ok("Ho st")) { return 5; }
   if (rz_header_name_ok("Host\t")) { return 6; }
-  // name:value with a space before the colon is the classic request-smuggling
-  // vector; the parser splits on ':' so a trailing space lands in the name and
-  // must be refused here.
   if (rz_header_pair_ok("Host ", "t")) { return 7; }
   if (!rz_header_pair_ok("Host", "t")) { return 8; }
   return 0;
@@ -233,8 +192,6 @@ export fn rz_header_pair_ok(name: string, value: string) -> bool {
   items[1].name = "a";
   items[1].value = "2";
   if (rz_header_count_named(&items[0], 2, "A") != 2) { return 4; }
-  // First match wins: a duplicate Content-Length is rejected by the parser
-  // before lookup matters, but lookup must still be deterministic.
   if (!rz_str_eq(rz_header_get(&items[0], 2, "a"), "1")) { return 5; }
   return 0;
 }

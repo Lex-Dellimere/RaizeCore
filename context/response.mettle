@@ -1,26 +1,4 @@
-// raize/context/response — the response value and its serializer.
-//
-// A response owns exactly one allocation: its body builder (RzBuf*). The
-// header array is a literal RzHeader[16] embedded in the struct, because a
-// response has a compile-time small header set and a router must not be able
-// to make it grow. Adding the 17th header is `-2`, never a realloc.
-//
-// Header values are copied into `res->arena` when it is set (the server points
-// it at the request arena before calling the handler). That is what makes
-// this legal:
-//
-//     var allow: uint8[64];
-//     var s: string = rz_str_view(&allow[0], n);
-//     rz_resp_header_set(res, "Allow", s);      // stored copy, not a view
-//
-// Serialization is pure: it appends bytes to an output buffer and never
-// touches a socket. `Content-Length`, `Connection`, `Date` and `Server` are
-// owned by the serializer and are never taken from a client-facing header set,
-// so a handler cannot emit a wrong Content-Length or a second one.
-//
-// Body rules (RFC 9110): 204 and 304 carry no body; HEAD carries the headers
-// of the GET but no body. `rz_resp_serialize_head` always emits
-// Content-Length, and the caller decides whether to write the body bytes.
+// raize/context/response: the response value and its serializer.
 
 import "std/mem";
 import "../str/str";
@@ -30,11 +8,11 @@ import "date";
 
 export struct RzResponse {
   status: int32;
-  headers: RzHeader[16];     // literal extent: see header.mettle
+  headers: RzHeader[16];
   header_count: int32;
-  body: RzBuf*;           // owned
+  body: RzBuf*;
   close_after: bool;
-  arena: RzArena*;           // optional, for copied header values
+  arena: RzArena*;
 }
 
 export const RZ_CT_TEXT: string = "text/plain; charset=utf-8";
@@ -63,9 +41,6 @@ export fn rz_response_free(r: RzResponse*) {
   free((rawptr)r);
 }
 
-// Keeps the body allocation (so a keep-alive connection allocates nothing per
-// request) and clears everything else. The arena is cleared too: it is set
-// again by the server for the next request.
 export fn rz_response_reset(r: RzResponse*) {
   if (r == 0) { return; }
   r->status = 200;
@@ -79,12 +54,6 @@ export fn rz_response_reset(r: RzResponse*) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Headers
-// ---------------------------------------------------------------------------
-
-// 0 stored, -1 rejected (bad name, or CR/LF/NUL in the value), -2 full.
-// Setting an existing name replaces it in place, keeping header order.
 export fn rz_resp_header_set(res: RzResponse*, name: string, value: string) -> int32 {
   if (res == 0) { return -1; }
   if (!rz_header_name_ok(name)) { return -1; }
@@ -140,10 +109,6 @@ export fn rz_resp_set_content_type(res: RzResponse*, ct: string) -> int32 {
   return rz_resp_header_set(res, "Content-Type", ct);
 }
 
-// ---------------------------------------------------------------------------
-// Body
-// ---------------------------------------------------------------------------
-
 export fn rz_resp_write(res: RzResponse*, s: string) {
   if (res == 0 || res->body == 0) { return; }
   rz_buf_add(res->body, s);
@@ -175,10 +140,6 @@ export fn rz_resp_set_body(res: RzResponse*, s: string) {
   res->body->len = 0;
   rz_buf_add(res->body, s);
 }
-
-// ---------------------------------------------------------------------------
-// Whole-response helpers (the shape a handler uses)
-// ---------------------------------------------------------------------------
 
 export fn rz_resp_text(res: RzResponse*, status: int32, body: string) -> int32 {
   if (res == 0) { return -1; }
@@ -224,10 +185,6 @@ export fn rz_resp_redirect(res: RzResponse*, status: int32, location: string) ->
   if (rz_resp_header_set(res, "Location", location) != 0) { return -1; }
   return rz_resp_empty(res, status);
 }
-
-// ---------------------------------------------------------------------------
-// Reason phrases
-// ---------------------------------------------------------------------------
 
 export fn rz_status_reason(code: int32) -> string {
   switch (code) {
@@ -276,17 +233,11 @@ export fn rz_status_reason(code: int32) -> string {
   return "Unknown";
 }
 
-// A code outside 100..599 is a programming error; the serializer clamps it to
-// 500 so an app can never emit a status line a client cannot parse.
 export fn rz_status_valid(code: int32) -> bool {
   if (code < 100) { return false; }
   if (code > 599) { return false; }
   return true;
 }
-
-// ---------------------------------------------------------------------------
-// Serialization
-// ---------------------------------------------------------------------------
 
 fn rz_resp_body_forbidden(status: int32) -> bool {
   if (status == 204) { return true; }
@@ -295,11 +246,6 @@ fn rz_resp_body_forbidden(status: int32) -> bool {
   return false;
 }
 
-// Appends the status line and the whole header block (terminated by the empty
-// line) to `out`. Returns the number of bytes appended.
-//
-// `keepalive` is the connection's wish; `res->close_after` overrides it.
-// `now_secs` of 0 means "no clock" and omits Date (used by tests).
 export fn rz_resp_serialize_head(res: RzResponse*, out: RzBuf*, keepalive: bool, now_secs: int64) -> int64 {
   if (res == 0 || out == 0) { return 0; }
   var start: int64 = out->len;
@@ -315,7 +261,6 @@ export fn rz_resp_serialize_head(res: RzResponse*, out: RzBuf*, keepalive: bool,
   var body_len: int64 = rz_resp_body_len(res);
   if (rz_resp_body_forbidden(status)) { body_len = 0; }
 
-  // User headers, minus the four the serializer owns.
   var have_ct: bool = false;
   var i: int32 = 0;
   while (i < res->header_count) {
@@ -368,14 +313,9 @@ export fn rz_resp_serialize_head(res: RzResponse*, out: RzBuf*, keepalive: bool,
   return out->len - start;
 }
 
-// True when the status forbids a body (204/304/1xx).
 export fn rz_resp_status_bodyless(status: int32) -> bool {
   return rz_resp_body_forbidden(status);
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   return rz_str_find(haystack, needle) >= 0;
@@ -391,27 +331,22 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   if (rz_resp_header_set(r, "Content-Type", "text/plain") != 0) { rz_response_free(r); rz_arena_free(arena); return 3; }
   if (rz_resp_header_set(r, "X-Test", "one") != 0) { rz_response_free(r); rz_arena_free(arena); return 4; }
   if (!rz_str_eq(rz_resp_header_get(r, "x-test"), "one")) { rz_response_free(r); rz_arena_free(arena); return 5; }
-  // set replaces
   if (rz_resp_header_set(r, "X-Test", "two") != 0) { rz_response_free(r); rz_arena_free(arena); return 6; }
   if (r->header_count != 2) { rz_response_free(r); rz_arena_free(arena); return 7; }
   if (!rz_str_eq(rz_resp_header_get(r, "X-Test"), "two")) { rz_response_free(r); rz_arena_free(arena); return 8; }
-  // response splitting is refused
   if (rz_resp_header_set(r, "X-Bad", "a\r\nInjected: 1") != -1) { rz_response_free(r); rz_arena_free(arena); return 9; }
   if (rz_resp_header_set(r, "X Bad", "v") != -1) { rz_response_free(r); rz_arena_free(arena); return 10; }
-  // copy semantics: the stored value does not alias the caller's stack buffer
   var scratch: uint8[8];
-  scratch[0] = 65; // A
+  scratch[0] = 65;
   var view: string = rz_str_view(&scratch[0], 1);
   if (rz_resp_header_set(r, "X-Copy", view) != 0) { rz_response_free(r); rz_arena_free(arena); return 11; }
-  scratch[0] = 66; // B
+  scratch[0] = 66;
   if (!rz_str_eq(rz_resp_header_get(r, "X-Copy"), "A")) { rz_response_free(r); rz_arena_free(arena); return 12; }
-  // delete
   if (!rz_resp_header_del(r, "x-test")) { rz_response_free(r); rz_arena_free(arena); return 13; }
   if (rz_resp_header_get(r, "X-Test").length != 0) { rz_response_free(r); rz_arena_free(arena); return 14; }
-  // full: distinct names until RZ_MAX_RESP_HEADERS, then -2
   var nb: uint8[8];
-  nb[0] = 88;   // X
-  nb[1] = 45;   // -
+  nb[0] = 88;
+  nb[1] = 45;
   var i: int32 = 0;
   while (i < 40) {
     nb[2] = (uint8)(65 + (i / 10) % 26);
@@ -443,14 +378,12 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   if (!rz_str_ends(head, "\r\n\r\n")) { rz_response_free(r); rz_buf_free(out); return 8; }
   if (rz_resp_test_has(head, "Date: ")) { rz_response_free(r); rz_buf_free(out); return 9; }
 
-  // close_after wins over the connection's wish
   r->close_after = true;
   out->len = 0;
   rz_resp_serialize_head(r, out, true, 0);
   head = rz_buf_str(out);
   if (!rz_resp_test_has(head, "Connection: close\r\n")) { rz_response_free(r); rz_buf_free(out); return 10; }
 
-  // a handler cannot smuggle its own Content-Length or duplicate it
   r->close_after = false;
   rz_resp_header_set(r, "Content-Length", "999");
   out->len = 0;
@@ -461,7 +394,6 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
     rz_response_free(r); rz_buf_free(out); return 12;
   }
 
-  // 204 has no body and Content-Length: 0
   rz_resp_write(r, "ignored");
   rz_resp_empty(r, 204);
   out->len = 0;
@@ -469,14 +401,12 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   head = rz_buf_str(out);
   if (!rz_resp_test_has(head, "Content-Length: 0\r\n")) { rz_response_free(r); rz_buf_free(out); return 13; }
 
-  // Date is emitted when the caller has a clock, and it is 29 bytes
   out->len = 0;
   rz_resp_serialize_head(r, out, false, 784111777);
   head = rz_buf_str(out);
   if (!rz_resp_test_has(head, "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n")) {
     rz_response_free(r); rz_buf_free(out); return 14;
   }
-  // a bogus status is clamped, never emitted
   r->status = 999;
   out->len = 0;
   rz_resp_serialize_head(r, out, false, 0);

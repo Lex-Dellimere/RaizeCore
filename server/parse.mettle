@@ -1,46 +1,4 @@
-// raize/server/parse — the HTTP/1.1 request parser, a pure function.
-//
-// The entire parser is `rz_parse(buf, len, out, arena)`: bytes in, a filled
-// RzRequest or a result code out. No sockets, no globals, no clock. That is
-// deliberate — it is the one decision that makes the whole request path
-// testable with `mettle test` in the interpreter, where sockets are stubbed.
-//
-// Result codes (the seam):
-//
-//   RZ_PARSE_COMPLETE        0   request fully parsed (head + body)
-//   RZ_PARSE_NEED_MORE       1   not enough bytes yet; call again after recv
-//   RZ_PARSE_MALFORMED       2   -> 400 (refused, close the connection)
-//   RZ_PARSE_LIMIT_HEADERS   3   -> 431 (header block or count over the cap)
-//   RZ_PARSE_LIMIT_TARGET    4   -> 414 (request line or target too long)
-//   RZ_PARSE_LIMIT_BODY      5   -> 413 (Content-Length over the cap)
-//
-// Aparse result is never "2 or 3 and hope": every refusal names which limit
-// was hit, and `rz_parse_status` maps it to the status line the connection
-// writes. `RZ_PARSE_NEED_MORE` maps to 0 (write nothing, keep reading).
-//
-// Rules this parser enforces (v1, deliberately strict):
-//   * method: 1..RZ_MAX_METHOD tchars; target: 1..RZ_MAX_TARGET; version is
-//     exactly HTTP/1.0 or HTTP/1.1 (anything else -> 400).
-//   * header block terminated by CRLFCRLF; a bare LF or a bare CR inside it is
-//     a 400, never silently repaired.
-//   * obs-fold (a line starting with SP or HTAB) is a 400.
-//   * field name must be a token; a space before ':' fails the token test.
-//   * control bytes other than HTAB/CR/LF inside the head are a 400.
-//   * at most RZ_MAX_HEADERS fields and RZ_MAX_HEADER_BYTES of head -> 431.
-//   * `Transfer-Encoding` at all is a 400 (chunked is refused, not ignored;
-//     a body we do not understand must never be left in the buffer).
-//   * more than one `Content-Length` is a 400 (last-wins is a smuggling bug).
-//   * Content-Length must be digits only, 0..RZ_MAX_BODY -> 413 if larger.
-//   * HTTP/1.1 requires exactly one non-empty `Host` (400 otherwise).
-//   * `Expect` may only be `100-continue` (400 otherwise); the connection loop
-//     writes the interim 100 response before reading the body.
-//   * path is percent-decoded and normalized; an escape above the root or a
-//     NUL byte is a 400. `OPTIONS *` is accepted as path "*".
-//
-// `rz_parse` never reads past buf+len. When the head is complete but the body
-// is not, `out->head_len` and `out->body_len` are already set and the result
-// is NEED_MORE, so the connection loop can decide whether to read the body in
-// place or into a per-request buffer.
+// raize/server/parse: the HTTP/1.1 request parser, a pure function.
 
 import "std/mem";
 import "../str/str";
@@ -60,7 +18,6 @@ export const RZ_PARSE_LIMIT_HEADERS: int32 = 3;
 export const RZ_PARSE_LIMIT_TARGET: int32 = 4;
 export const RZ_PARSE_LIMIT_BODY: int32 = 5;
 
-// The status line a result code turns into. 0 means "write nothing".
 export fn rz_parse_status(code: int32) -> int32 {
   if (code == RZ_PARSE_COMPLETE) { return 200; }
   if (code == RZ_PARSE_NEED_MORE) { return 0; }
@@ -74,31 +31,23 @@ fn rz_parse_byte(buf: uint8*, i: int64) -> int32 {
   return (int32)buf[i];
 }
 
-// Locates the CRLFCRLF that ends the head.
-//
-//   >= 0  index of the first CR
-//   -1    not found yet (need more bytes)
-//   -2    malformed: bare LF, bare CR, or a control byte that cannot appear
-//
-// The scan is bounded by `limit` (never by the buffer's capacity), which is
-// what keeps a partial read from reading uninitialised memory.
+// -1    not found yet (need more bytes)
 fn rz_parse_head_end(buf: uint8*, len: int64) -> int64 {
   var i: int64 = 0;
   while (i < len) {
     var c: int32 = rz_parse_byte(buf, i);
     if (c == 13) {
       if (i + 1 >= len) { return -1; }
-      if (rz_parse_byte(buf, i + 1) != 10) { return -2; }   // bare CR
+      if (rz_parse_byte(buf, i + 1) != 10) { return -2; }
       if (i + 3 < len) {
         if (rz_parse_byte(buf, i + 2) == 13 && rz_parse_byte(buf, i + 3) == 10) {
           return i;
         }
       }
-      // Skip the whole CRLF: the LF of a legal pair is not a "bare LF".
       i = i + 2;
       continue;
     }
-    if (c == 10) { return -2; }                             // bare LF
+    if (c == 10) { return -2; }
     if (c == 0) { return -2; }
     if (c < 32 && c != 9) { return -2; }
     i = i + 1;
@@ -141,8 +90,6 @@ fn rz_parse_version_ok(v: string) -> bool {
   return c == 48 || c == 49;
 }
 
-// The parser proper. `arena` owns the decoded path; the header values are
-// views into `buf`, which the caller must keep alive for the request.
 export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) -> int32 {
   if (out == 0 || arena == 0) { return RZ_PARSE_MALFORMED; }
   if (buf == 0 || len < 0) { return RZ_PARSE_MALFORMED; }
@@ -153,7 +100,6 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
     rz_request_reset(out);
   }
 
-  // --- 1. head terminator ---------------------------------------------------
   var head_end: int64 = rz_parse_head_end(buf, len);
   if (head_end == -2) { return RZ_PARSE_MALFORMED; }
   if (head_end < 0) {
@@ -164,7 +110,6 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
   if (head_end + 4 > RZ_MAX_HEADER_BYTES) { return RZ_PARSE_LIMIT_HEADERS; }
   out->head_len = head_end + 4;
 
-  // --- 2. request line ------------------------------------------------------
   var line_end: int64 = rz_parse_line_end(buf, 0, head_end + 2);
   if (line_end < 0) { return RZ_PARSE_MALFORMED; }
   if (line_end + 2 > RZ_MAX_REQUEST_LINE) { return RZ_PARSE_LIMIT_TARGET; }
@@ -182,7 +127,7 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
   var target: string = rz_str_view(buf + sp1 + 1, sp2 - sp1 - 1);
   var version: string = rz_str_view(buf + sp2 + 1, line_end - sp2 - 1);
   if ((int64)verb.length > (int64)RZ_MAX_METHOD) { return RZ_PARSE_MALFORMED; }
-  if (!rz_header_name_ok(verb)) { return RZ_PARSE_MALFORMED; }   // methods are tokens
+  if (!rz_header_name_ok(verb)) { return RZ_PARSE_MALFORMED; }
   if (target.length == 0 || (int64)target.length > RZ_MAX_TARGET) { return RZ_PARSE_LIMIT_TARGET; }
   if (!rz_parse_version_ok(version)) { return RZ_PARSE_MALFORMED; }
   out->verb = verb;
@@ -191,7 +136,6 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
   var minor: int32 = (int32)version.chars[7] - 48;
   out->version_minor = minor;
 
-  // --- 3. header fields -----------------------------------------------------
   i = line_end + 2;
   while (i < head_end) {
     var end: int64 = rz_parse_line_end(buf, i, head_end + 2);
@@ -218,7 +162,6 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
     i = end + 2;
   }
 
-  // --- 4. framing -----------------------------------------------------------
   if (rz_header_has(out->headers, out->header_count, "transfer-encoding")) {
     return RZ_PARSE_MALFORMED;
   }
@@ -256,7 +199,6 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
     if (!rz_str_eq_ci(expect_value, "100-continue")) { return RZ_PARSE_MALFORMED; }
   }
 
-  // --- 5. target, path, query -----------------------------------------------
   var raw_path: string = target;
   var query: string = rz_str_empty();
   if (!rz_str_eq(target, "*")) {
@@ -276,7 +218,6 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
     out->query = rz_str_empty();
   }
 
-  // --- 6. body --------------------------------------------------------------
   var available: int64 = len - out->head_len;
   if (available < 0) { available = 0; }
   if (available < body_len) {
@@ -290,15 +231,7 @@ export fn rz_parse(buf: uint8*, len: int64, out: RzRequest*, arena: RzArena*) ->
   return RZ_PARSE_COMPLETE;
 }
 
-// ---------------------------------------------------------------------------
 // A 3-argument variant for callers that own no arena (unit tests, tools).
-//
-// It uses one process-wide scratch arena, reset at the start of every call, so
-// every view in `out` stays valid until the next rz_parse_pure call. It is
-// bounded by RZ_ARENA_MAX_BYTES exactly like a request arena, and it does not
-// leak: the first block is reused forever and rz_parse_pure_free() releases
-// even that. A server never calls this; the connection loop owns a real arena.
-// ---------------------------------------------------------------------------
 
 export fn rz_parse_pure(buf: uint8*, len: int64, out: RzRequest*) -> int32 {
   if (g_rz_parse_arena == 0) {
@@ -316,12 +249,6 @@ export fn rz_parse_pure_free() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-// Copies a string literal into a writable byte buffer so tests can build a
-// request that is byte-exact (and, for the fuzz test, mutable).
 fn rz_test_bytes(src: string, dst: uint8*, cap: int64) -> int64 {
   var n: int64 = (int64)src.length;
   if (n > cap) { n = cap; }
@@ -343,9 +270,6 @@ struct RzParseCase {
   want_status: int32;
 }
 
-// Table of every refusal the gate (tests/http_edges.sh) checks, plus the
-// partial-read cases. Each row asserts both the result code and the status
-// line it maps to.
 fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> int32 {
   var n: int64 = rz_test_bytes(c.raw, scratch, cap);
   var req: RzRequest;
@@ -361,7 +285,6 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   var buf: uint8[16384];
   var cap: int64 = 16384;
 
-  // 1: a well-formed request with two headers
   var n: int64 = rz_test_bytes("GET /a/b?x=1 HTTP/1.1\r\nHost: t\r\nX-A: v\r\n\r\n", &buf[0], cap);
   var req: RzRequest;
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_COMPLETE) { rz_arena_free(arena); return 2; }
@@ -375,24 +298,19 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   if (req.head_len != n) { rz_arena_free(arena); return 10; }
   if (!rz_str_eq(rz_req_header(&req, "host"), "t")) { rz_arena_free(arena); return 11; }
 
-  // 2: partial head -> NEED_MORE
   n = rz_test_bytes("GET / HTTP/1.1\r\nHost: t\r\n", &buf[0], cap);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_NEED_MORE) { rz_arena_free(arena); return 12; }
 
-  // 3: complete head, partial body -> NEED_MORE with framing visible
   n = rz_test_bytes("POST /x HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\nhe", &buf[0], cap);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_NEED_MORE) { rz_arena_free(arena); return 13; }
   if (req.body_len != 5) { rz_arena_free(arena); return 14; }
   if (req.head_len <= 0) { rz_arena_free(arena); return 15; }
 
-  // 4: ... and complete once the body arrives
   n = rz_test_bytes("POST /x HTTP/1.1\r\nHost: t\r\nContent-Length: 5\r\n\r\nhello", &buf[0], cap);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_COMPLETE) { rz_arena_free(arena); return 16; }
   if (!rz_str_eq(req.body, "hello")) { rz_arena_free(arena); return 17; }
   if (req.body_len != 5) { rz_arena_free(arena); return 18; }
 
-  // 5: body longer than the head buffer is still COMPLETE when all bytes are
-  //    present (the connection loop decides where to put it)
   n = rz_test_bytes("POST /x HTTP/1.1\r\nHost: t\r\nContent-Length: 3\r\n\r\nabcGET / HTTP/1.1\r\nHost: t\r\n\r\n", &buf[0], cap);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_COMPLETE) { rz_arena_free(arena); return 19; }
   if (!rz_str_eq(req.body, "abc")) { rz_arena_free(arena); return 20; }
@@ -429,7 +347,7 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   cases[6].raw = "GET / HTTP/1.1\r\nHost : t\r\n\r\n";
   cases[6].want = RZ_PARSE_MALFORMED;
   cases[6].want_status = 400;
-  cases[7].raw = "GET / HTTP/1.1\r\nX-A: v\r\n\r\n";       // HTTP/1.1 without Host
+  cases[7].raw = "GET / HTTP/1.1\r\nX-A: v\r\n\r\n";
   cases[7].want = RZ_PARSE_MALFORMED;
   cases[7].want_status = 400;
   cases[8].raw = "POST / HTTP/1.1\r\nHost: t\r\nContent-Length: 2097152\r\n\r\n";
@@ -454,7 +372,7 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   var n: int64 = 0;
   n = n + rz_test_bytes("GET / HTTP/1.1\r\nHost: t\r\nX-Big: ", &buf[n], 16384 - n);
   while (n < RZ_MAX_HEADER_BYTES + 64) {
-    buf[n] = 65;   // 'A'
+    buf[n] = 65;
     n = n + 1;
   }
   n = n + rz_test_bytes("\r\n\r\n", &buf[n], 16384 - n);
@@ -474,7 +392,7 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   n = n + rz_test_bytes("GET / HTTP/1.1\r\nHost: t\r\n", &buf[n], 4096 - n);
   var h: int32 = 0;
   while (h < RZ_MAX_HEADERS) {
-    buf[n] = 88; buf[n + 1] = 45;                     // "X-"
+    buf[n] = 88; buf[n + 1] = 45;
     buf[n + 2] = (uint8)(65 + (h / 10) % 26);
     buf[n + 3] = (uint8)(48 + h % 10);
     n = n + 4;
@@ -498,7 +416,7 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   n = n + rz_test_bytes("GET /", &buf[n], 8192 - n);
   var k: int64 = 0;
   while (k < 5000) {
-    buf[n] = 97;   // 'a'
+    buf[n] = 97;
     n = n + 1;
     k = k + 1;
   }
@@ -543,14 +461,12 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   n = rz_test_bytes("GET / HTTP/1.1\r\nHost: t\r\nExpect: something\r\n\r\n", &buf[0], 4096);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_MALFORMED) { rz_arena_free(arena); return 13; }
 
-  // OPTIONS * is allowed; * with another verb is not
   n = rz_test_bytes("OPTIONS * HTTP/1.1\r\nHost: t\r\n\r\n", &buf[0], 4096);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_COMPLETE) { rz_arena_free(arena); return 14; }
   if (!rz_str_eq(req.path, "*")) { rz_arena_free(arena); return 15; }
   n = rz_test_bytes("GET * HTTP/1.1\r\nHost: t\r\n\r\n", &buf[0], 4096);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_MALFORMED) { rz_arena_free(arena); return 16; }
 
-  // path traversal and absolute-form targets
   n = rz_test_bytes("GET /../etc HTTP/1.1\r\nHost: t\r\n\r\n", &buf[0], 4096);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_MALFORMED) { rz_arena_free(arena); return 17; }
   n = rz_test_bytes("GET http://x/y HTTP/1.1\r\nHost: t\r\n\r\n", &buf[0], 4096);
@@ -560,7 +476,6 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   if (!rz_str_eq(req.path, "/a/c")) { rz_arena_free(arena); return 20; }
   if (!rz_str_eq(req.query, "q=1")) { rz_arena_free(arena); return 21; }
 
-  // method token rules
   n = rz_test_bytes("G T / HTTP/1.1\r\nHost: t\r\n\r\n", &buf[0], 4096);
   if (rz_parse(&buf[0], n, &req, arena) != RZ_PARSE_MALFORMED) { rz_arena_free(arena); return 22; }
   n = rz_test_bytes("GET / HTTP/9.9\r\nHost: t\r\n\r\n", &buf[0], 4096);
@@ -572,9 +487,6 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   return 0;
 }
 
-// Deterministic fuzz: 20000 pseudo-random byte strings. The parser must never
-// crash, must never report COMPLETE on data it did not see the end of, and
-// must always return one of the six documented codes.
 @test fn t_rz_parse_fuzz() -> int32 {
   var arena: RzArena* = rz_test_arena();
   if (arena == 0) { return 1; }
@@ -596,7 +508,6 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
     if (rc == RZ_PARSE_COMPLETE && n < 4) { rz_arena_free(arena); return 3; }
     round = round + 1;
   }
-  // ASCII-only fuzz, which actually reaches the header parser.
   round = 0;
   seed = 999;
   while (round < 100) {
@@ -613,11 +524,11 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
       } else if (pick == 34) {
         buf[k] = 10;
       } else if (pick == 35) {
-        buf[k] = 58;   // ':'
+        buf[k] = 58;
       } else if (pick == 36) {
-        buf[k] = 47;   // '/'
+        buf[k] = 47;
       } else if (pick == 37) {
-        buf[k] = 63;   // '?'
+        buf[k] = 63;
       } else if (pick == 38) {
         buf[k] = 9;
       } else {
@@ -639,7 +550,6 @@ fn rz_run_case(c: RzParseCase, arena: RzArena*, scratch: uint8*, cap: int64) -> 
   var req: RzRequest;
   if (rz_parse_pure(&buf[0], n, &req) != RZ_PARSE_COMPLETE) { rz_parse_pure_free(); return 1; }
   if (!rz_str_eq(req.path, "/pure")) { rz_parse_pure_free(); return 2; }
-  // the scratch arena is reused, so a second call is still cheap and correct
   var req2: RzRequest;
   if (rz_parse_pure(&buf[0], n, &req2) != RZ_PARSE_COMPLETE) { rz_parse_pure_free(); return 3; }
   rz_parse_pure_free();

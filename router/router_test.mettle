@@ -1,37 +1,8 @@
-// raize/router/router_test — the router's unit tests.
-//
-// Moved out of router.mettle when the module was split for the one-
-// responsibility-per-file rule; the tests themselves are unchanged. They run
-// in the compile-time interpreter, so they need no sockets:
-//
-//   ./mettle-build/bin/mettle test framework/router/router_test.mettle
-//
-// Every test builds a request the way the server does: rz_arena_new,
-// rz_request_init (arena-owned header/param arrays), rz_ctx_init (which
-// points resp->arena at the arena). Imports are transitive, so importing the
-// facade provides the trie, match, group and context surfaces.
+// raize/router/router_test: the router's unit tests.
 
 import "std/mem";
 import "router";
 
-// ---------------------------------------------------------------------------
-// Tests
-//
-// `mettle test framework/router/router.mettle` runs these in the compile-time
-// interpreter: no sockets, no codegen. Every test builds a request the way the
-// server does: rz_arena_new, rz_request_init (arena-owned header/param
-// arrays), rz_ctx_init (which points resp->arena at the arena).
-//
-// Two modes are covered:
-//   * production mode (rz_router_set_path_decoded(rt, true)): the server
-//     decoded the path, so param values point into the request and stay
-//     readable after dispatch;
-//   * fallback mode (default): the router decodes, so param values are only
-//     valid inside the handler — those tests assert from inside the handler.
-// ---------------------------------------------------------------------------
-
-// Dispatch markers. Each returns a distinct status naming the route that ran;
-// a value outside 100..599 would become a 500, so every marker is a status.
 fn t_h_root(c: RzContext*) -> int32 { return 200; }
 fn t_h_ab(c: RzContext*) -> int32 { return 201; }
 fn t_h_param(c: RzContext*) -> int32 { return 202; }
@@ -43,8 +14,6 @@ fn t_h_second(c: RzContext*) -> int32 { return 207; }
 fn t_h_backtrack(c: RzContext*) -> int32 { return 208; }
 fn t_h_bogus(c: RzContext*) -> int32 { return 0; }
 
-// Handlers that assert where the views are certainly alive. A mismatch returns
-// a marker status the test reports as a failure code.
 fn t_h_name_world(c: RzContext*) -> int32 {
   if (c->req->param_count != 1) { return 590; }
   if (!rz_str_eq(c->req->params[0].name, "name")) { return 591; }
@@ -92,18 +61,16 @@ fn t_h_three(c: RzContext*) -> int32 {
   return 202;
 }
 
-// Asserts a route captured exactly RZ_MAX_PARAMS params, in order.
 fn t_h_max_params(c: RzContext*) -> int32 {
   if (c->req->param_count != RZ_MAX_PARAMS) { return 584; }
   if (!rz_str_eq(c->req->params[0].name, "p0")) { return 585; }
   if (c->req->params[0].value.length != 1) { return 586; }
   var last: RzParam = c->req->params[RZ_MAX_PARAMS - 1];
-  if (last.name.length != 3) { return 587; }         // "p15" for 16 params
+  if (last.name.length != 3) { return 587; }
   if (last.value.length != 1) { return 588; }
   return 210;
 }
 
-// "/:p0/:p1/..." for n params, owned: free with rz_str_free.
 fn t_param_pattern(n: int32) -> string {
   var b: RzBuf* = rz_buf_new();
   var i: int32 = 0;
@@ -116,7 +83,6 @@ fn t_param_pattern(n: int32) -> string {
   return rz_buf_take(b);
 }
 
-// "/a/b/c/..." with n one-byte segments, owned: free with rz_str_free.
 fn t_value_path(n: int32) -> string {
   var b: RzBuf* = rz_buf_new();
   var i: int32 = 0;
@@ -128,9 +94,6 @@ fn t_value_path(n: int32) -> string {
   return rz_buf_take(b);
 }
 
-// Builds one request exactly the way the server does: the arena owns the
-// header/param arrays and every copied header value, rz_ctx_init binds the
-// context and points resp->arena at the arena.
 fn t_setup(req: RzRequest*, ctx: RzContext*, res: RzResponse*, arena: RzArena*,
            verb: string, path: string) {
   if (!rz_request_init(req, arena)) { return; }
@@ -144,7 +107,6 @@ fn t_setup(req: RzRequest*, ctx: RzContext*, res: RzResponse*, arena: RzArena*,
   req->param_count = 0;
 }
 
-// The degenerate case: a request whose params array is missing (capacity 0).
 fn t_setup_no_params(req: RzRequest*, ctx: RzContext*, res: RzResponse*, arena: RzArena*,
                      verb: string, path: string) {
   t_setup(req, ctx, res, arena, verb, path);
@@ -182,7 +144,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   t_setup(&req, &ctx, &res, arena, "GET", "/a/b");
   if (rz_router_handle(rt, &ctx) != 201) { return 5; }
   if (ctx.status != 201) { return 6; }
-  if (res.status != 201) { return 7; }       // status mirrored into resp
+  if (res.status != 201) { return 7; }
 
   t_setup(&req, &ctx, &res, arena, "GET", "/");
   if (rz_router_handle(rt, &ctx) != 200) { return 8; }
@@ -209,12 +171,10 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (!rz_str_eq(req.params[0].name, "name")) { return 5; }
   if (!rz_str_eq(req.params[0].value, "world")) { return 6; }
 
-  // A param needs a non-empty segment.
   t_setup(&req, &ctx, &res, arena, "GET", "/hello/");
   if (rz_router_handle(rt, &ctx) != 404) { return 7; }
   if (req.param_count != 0) { return 8; }
 
-  // Several params, in order.
   if (rz_router_add(rt, "GET", "/y/:a/:b", &t_h_param) != RZ_OK) { return 9; }
   t_setup(&req, &ctx, &res, arena, "GET", "/y/one/two");
   if (rz_router_handle(rt, &ctx) != 202) { return 10; }
@@ -244,26 +204,21 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (!rz_str_eq(req.params[0].name, "rest")) { return 5; }
   if (!rz_str_eq(req.params[0].value, "a/b/c.txt")) { return 6; }
 
-  // Empty tail: "/files/" matches with an empty capture; "/files" has no slash
-  // for the wildcard to consume.
   t_setup(&req, &ctx, &res, arena, "GET", "/files/");
   if (rz_router_handle(rt, &ctx) != 203) { return 7; }
   if (!rz_str_eq(req.params[0].value, "")) { return 8; }
   t_setup(&req, &ctx, &res, arena, "GET", "/files");
   if (rz_router_handle(rt, &ctx) != 404) { return 9; }
 
-  // The wildcard keeps slashes, so a deep path still matches in one hop.
   var deep: string = "/files/a/b/c/d/e/f/g/h/i/j/k";
   t_setup(&req, &ctx, &res, arena, "GET", deep);
   if (rz_router_handle(rt, &ctx) != 203) { return 10; }
   if (!rz_str_eq(req.params[0].value, "a/b/c/d/e/f/g/h/i/j/k")) { return 11; }
 
-  // A wildcard route answers 405 for methods it did not register.
   t_setup(&req, &ctx, &res, arena, "POST", "/files/a/b");
   if (rz_router_handle(rt, &ctx) != 405) { return 12; }
   if (!rz_str_eq(t_header(&res, "Allow"), "GET")) { return 13; }
 
-  // A wildcard in the middle of a pattern is a startup error.
   if (rz_router_add(rt, "GET", "/x/*rest/y", &t_h_wild) != RZ_E_INVALID) { return 14; }
   return 0;
 }
@@ -286,7 +241,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   t_setup(&req, &ctx, &res, arena, "GET", "/no/such/page");
   if (rz_router_handle(rt, &ctx) != 404) { return 4; }
   if (ctx.status != 404) { return 5; }
-  if (res.header_count != 0) { return 6; }   // 404 carries no Allow
+  if (res.header_count != 0) { return 6; }
 
   t_setup(&req, &ctx, &res, arena, "GET", "/a/b/c");
   if (rz_router_handle(rt, &ctx) != 404) { return 7; }
@@ -311,7 +266,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var req: RzRequest;
   var res: RzResponse;
   var ctx: RzContext;
-  // POST / with a body (the smoke test's case): 405 + Allow.
   t_setup(&req, &ctx, &res, arena, "POST", "/");
   req.body = "hello";
   if (rz_router_handle(rt, &ctx) != 405) { return 5; }
@@ -319,17 +273,14 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (res.status != 405) { return 13; }
   if (!rz_str_eq(t_header(&res, "Allow"), "GET")) { return 7; }
 
-  // GET on a POST-only path.
   t_setup(&req, &ctx, &res, arena, "GET", "/form");
   if (rz_router_handle(rt, &ctx) != 405) { return 8; }
   if (!rz_str_eq(t_header(&res, "Allow"), "POST")) { return 9; }
 
-  // An unknown-but-legal token still gets 405 on a matching path.
   t_setup(&req, &ctx, &res, arena, "PURGE", "/");
   if (rz_router_handle(rt, &ctx) != 405) { return 10; }
   if (!rz_str_eq(t_header(&res, "Allow"), "GET")) { return 11; }
 
-  // Registering an unknown method is refused.
   if (rz_router_add(rt, "PURGE", "/x", &t_h_root) != RZ_E_INVALID) { return 12; }
   return 0;
 }
@@ -341,7 +292,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (!rz_str_eq(rz_router_allow(RZ_BIT_POST, &buf[0], 96), "POST")) { return 2; }
   var m: int32 = RZ_BIT_GET | RZ_BIT_POST | RZ_BIT_OPTIONS;
   if (!rz_str_eq(rz_router_allow(m, &buf[0], 96), "GET, POST, OPTIONS")) { return 3; }
-  // Every method at once still fits the 96-byte buffer.
   var all: int32 = RZ_BIT_GET | RZ_BIT_HEAD | RZ_BIT_POST | RZ_BIT_PUT | RZ_BIT_PATCH
                  | RZ_BIT_DELETE | RZ_BIT_OPTIONS | RZ_BIT_CONNECT | RZ_BIT_TRACE;
   if (!rz_str_eq(rz_router_allow(all, &buf[0], 96),
@@ -389,7 +339,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var rt: RzRouter* = rz_router_new();
   if (rt == 0) { return 1; }
   defer rz_router_free(rt);
-  // Fallback mode: the router decodes, which is what makes "%2e%2e" dangerous.
   if (rz_router_add(rt, "GET", "/a/:x", &t_h_dot_text) != RZ_OK) { return 2; }
 
   var arena: RzArena* = rz_arena_new();
@@ -411,12 +360,9 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (rz_router_handle(rt, &ctx) != 400) { return 7; }
   t_setup(&req, &ctx, &res, arena, "GET", "/a/%zz");
   if (rz_router_handle(rt, &ctx) != 400) { return 8; }
-  // ".." as part of a longer segment is ordinary text, and the handler sees it.
   t_setup(&req, &ctx, &res, arena, "GET", "/a/x..y");
   if (rz_router_handle(rt, &ctx) != 202) { return 9; }
 
-  // A pre-decoded path is structurally checked too, so a server that decodes
-  // cannot smuggle ".." past the router.
   rz_router_set_path_decoded(rt, true);
   t_setup(&req, &ctx, &res, arena, "GET", "/a/..");
   if (rz_router_handle(rt, &ctx) != 400) { return 10; }
@@ -429,15 +375,11 @@ fn t_header(res: RzResponse*, name: string) -> string {
   defer rz_router_free(rt);
   rz_router_set_path_decoded(rt, true);
   if (rz_router_add(rt, "GET", "/a/:x", &t_h_param) != RZ_OK) { return 2; }
-  // Same pattern, same method: refused, and the first handler survives.
   if (rz_router_add(rt, "GET", "/a/:x", &t_h_second) != RZ_E_CONFLICT) { return 3; }
   if (rz_router_error(rt) != RZ_ROUTER_E_DUPLICATE) { return 4; }
-  // Same shape, different param name: ambiguous, refused.
   if (rz_router_add(rt, "POST", "/a/:y", &t_h_second) != RZ_E_CONFLICT) { return 5; }
   if (rz_router_error(rt) != RZ_ROUTER_E_NAME_CONFLICT) { return 12; }
-  // Same shape, same name, another method: allowed.
   if (rz_router_add(rt, "POST", "/a/:x", &t_h_post) != RZ_OK) { return 6; }
-  // Exact duplicate.
   if (rz_router_add(rt, "DELETE", "/a/b", &t_h_ab) != RZ_OK) { return 7; }
   if (rz_router_add(rt, "DELETE", "/a/b", &t_h_second) != RZ_E_CONFLICT) { return 8; }
   if (rz_router_count(rt) != 3) { return 9; }
@@ -478,12 +420,10 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var res: RzResponse;
   var ctx: RzContext;
 
-  // Eight params (the number this router was first specced with) still work.
   t_setup(&req, &ctx, &res, arena, "GET", "/ok/a/b/c/d/e/f/g/h");
   if (rz_router_handle(rt, &ctx) != 209) { return 4; }
   if (req.param_count != 8) { return 5; }
 
-  // Exactly RZ_MAX_PARAMS works, and every slot lands.
   var full: string = t_value_path(RZ_MAX_PARAMS);
   t_setup(&req, &ctx, &res, arena, "GET", full);
   var st: int32 = rz_router_handle(rt, &ctx);
@@ -491,7 +431,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (st != 210) { return 6; }
   if (req.param_count != RZ_MAX_PARAMS) { return 7; }
 
-  // One past capacity: 500, and no silent truncation of param_count.
   var rt2: RzRouter* = rz_router_new();
   if (rt2 == 0) { return 8; }
   defer rz_router_free(rt2);
@@ -508,8 +447,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (ctx.status != 500) { return 11; }
   if (req.param_count != 0) { return 12; }
 
-  // No params pointer at all (capacity 0): a param route is a 500, a plain
-  // route still works.
   var rt3: RzRouter* = rz_router_new();
   if (rt3 == 0) { return 13; }
   defer rz_router_free(rt3);
@@ -540,11 +477,11 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var ctx: RzContext;
 
   t_setup(&req, &ctx, &res, arena, "GET", "/a/b");
-  if (rz_router_handle(rt, &ctx) != 201) { return 5; }   // exact wins
+  if (rz_router_handle(rt, &ctx) != 201) { return 5; }
   t_setup(&req, &ctx, &res, arena, "GET", "/a/c");
-  if (rz_router_handle(rt, &ctx) != 202) { return 6; }   // then :param
+  if (rz_router_handle(rt, &ctx) != 202) { return 6; }
   t_setup(&req, &ctx, &res, arena, "GET", "/a/c/d");
-  if (rz_router_handle(rt, &ctx) != 203) { return 7; }   // then *wildcard
+  if (rz_router_handle(rt, &ctx) != 203) { return 7; }
   if (!rz_str_eq(req.params[0].value, "c/d")) { return 8; }
 
   // Registration order must not change priority.
@@ -569,7 +506,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   t_setup(&req, &ctx, &res, arena, "GET", "/a/b/c");
   if (rz_router_handle(rt2, &ctx) != 208) { return 17; }
   if (!rz_str_eq(req.params[0].value, "b")) { return 18; }
-  if (req.param_count != 1) { return 19; }   // the rolled-back capture is gone
+  if (req.param_count != 1) { return 19; }
   t_setup(&req, &ctx, &res, arena, "GET", "/a/b/d");
   if (rz_router_handle(rt2, &ctx) != 201) { return 20; }
   return 0;
@@ -589,12 +526,9 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var req: RzRequest;
   var res: RzResponse;
   var ctx: RzContext;
-  // HEAD with only GET registered: the GET handler runs (body suppression is
-  // the server's job), and params are filled as for GET.
   t_setup(&req, &ctx, &res, arena, "HEAD", "/hello/world");
   if (rz_router_handle(rt, &ctx) != 202) { return 5; }
   if (!rz_str_eq(req.params[0].value, "world")) { return 6; }
-  // HEAD where only POST exists: 405 with an Allow that has no GET, so no HEAD.
   t_setup(&req, &ctx, &res, arena, "HEAD", "/form");
   if (rz_router_handle(rt, &ctx) != 405) { return 7; }
   if (!rz_str_eq(t_header(&res, "Allow"), "POST")) { return 8; }
@@ -605,7 +539,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var rt: RzRouter* = rz_router_new();
   if (rt == 0) { return 1; }
   defer rz_router_free(rt);
-  // A pattern in a caller-owned buffer that dies right after registration.
   var buf: uint8* = (uint8*)malloc(16);
   if (buf == 0) { return 2; }
   var src: string = "/hello/:who";
@@ -618,7 +551,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (rz_router_add(rt, "GET", pattern, &t_h_param) != RZ_OK) { return 3; }
   i = 0;
   while (i < 16) {
-    buf[i] = 88;   // 'X'
+    buf[i] = 88;
     i = i + 1;
   }
   free(buf);
@@ -670,15 +603,12 @@ fn t_header(res: RzResponse*, name: string) -> string {
   t_setup(&req, &ctx, &res, arena, "GET", "/root");
   if (rz_router_handle(rt, &ctx) != 200) { return 13; }
 
-  // group_end retires a handle for good; a later group takes a new slot.
   rz_group_end(g1);
   var g4: RzGroup* = rz_router_group(rt, "/v2");
   if (g4 == 0) { return 14; }
   if (rz_group_add(g4, "GET", "/x", &t_h_ab) != RZ_OK) { return 15; }
-  // A retired handle registers nothing (this is why slots are not reused).
   if (rz_group_add(g1, "GET", "/y", &t_h_ab) != RZ_E_USAGE) { return 16; }
   if (rz_router_group(rt, "bad") != 0) { return 17; }
-  // RZ_MAX_GROUPS is a startup limit.
   var n: int32 = 4;
   while (n < RZ_MAX_GROUPS) {
     if (rz_router_group(rt, "/g") == 0) { return 18; }
@@ -703,13 +633,12 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var res: RzResponse;
   var ctx: RzContext;
 
-  // The server reuses one stack request across keep-alive requests.
   t_setup(&req, &ctx, &res, arena, "GET", "/hello/three");
   if (rz_router_handle(rt, &ctx) != 202) { return 4; }
   req.path = "/";
   ctx.status = 0;
   if (rz_router_handle(rt, &ctx) != 200) { return 5; }
-  if (req.param_count != 0) { return 6; }   // stale capture cleared
+  if (req.param_count != 0) { return 6; }
   req.path = "/hello/three";
   ctx.status = 0;
   if (rz_router_handle(rt, &ctx) != 202) { return 7; }
@@ -730,8 +659,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   var rt: RzRouter* = rz_router_new();
   if (rt == 0) { return 1; }
   defer rz_router_free(rt);
-  // Fallback mode: the router owns decoding, so these assertions run in the
-  // handler where the decoded buffer is alive.
   if (rz_router_add(rt, "GET", "/p/:x", &t_h_decoded_space) != RZ_OK) { return 2; }
   if (rz_router_add(rt, "GET", "/s/:x", &t_h_encoded_slash) != RZ_OK) { return 3; }
 
@@ -744,11 +671,8 @@ fn t_header(res: RzResponse*, name: string) -> string {
 
   t_setup(&req, &ctx, &res, arena, "GET", "/p/a%20b");
   if (rz_router_handle(rt, &ctx) != 202) { return 4; }
-  // Repeated slashes collapse, so "//p///v" is "/p/v" and the handler sees "v"
-  // (checked by the wrong-value marker of t_h_decoded_space).
   t_setup(&req, &ctx, &res, arena, "GET", "//p///a%20b");
   if (rz_router_handle(rt, &ctx) != 202) { return 5; }
-  // %2F is not decoded: it cannot create a path separator.
   t_setup(&req, &ctx, &res, arena, "GET", "/s/a%2Fb");
   if (rz_router_handle(rt, &ctx) != 202) { return 6; }
 
@@ -763,8 +687,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
 }
 
 @test fn t_fallback_mode_hello_world() -> int32 {
-  // The smoke test's "/hello/world" through the decoding path, with the handler
-  // asserting the captured value while it is alive.
   var rt: RzRouter* = rz_router_new();
   if (rt == 0) { return 1; }
   defer rz_router_free(rt);
@@ -796,7 +718,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (rz_router_add(rt, "GET", "/a/..", &t_h_root) != RZ_E_INVALID) { return 9; }
   if (rz_router_add(rt, "GET", "/a/:b:c", &t_h_root) != RZ_E_INVALID) { return 10; }
 
-  // Per-node sibling capacity: RZ_MAX_LINKS children, then a startup error.
   var rt2: RzRouter* = rz_router_new();
   if (rt2 == 0) { return 11; }
   defer rz_router_free(rt2);
@@ -814,7 +735,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (rc_over != RZ_E_FULL) { return 13; }
   if (rz_router_count(rt2) != RZ_MAX_LINKS) { return 14; }
 
-  // Route-count capacity: RZ_MAX_ROUTES registrations, then a startup error.
   var rt3: RzRouter* = rz_router_new();
   if (rt3 == 0) { return 15; }
   defer rz_router_free(rt3);
@@ -841,7 +761,6 @@ fn t_header(res: RzResponse*, name: string) -> string {
   return 0;
 }
 
-// "/{prefix}{n}", owned: free with rz_str_free.
 fn t_num_path(prefix: string, n: int32) -> string {
   var b: RzBuf* = rz_buf_new();
   rz_buf_add(b, prefix);

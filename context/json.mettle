@@ -1,27 +1,4 @@
-// raize/context/json — read-only JSON body accessors.
-//
-// This is deliberately NOT a JSON parser and not a document model. It is a
-// scanner that answers one question: "what is the value of this top-level key
-// in this object?" That is 95% of what a handler does with a request body, and
-// it needs no allocation, no tree, and no ownership story.
-//
-// Rules, so nothing is surprising later:
-//   * `body` must be a JSON *object* (`{...}`); arrays at the top level are
-//     not searched. Nested objects are skipped correctly, so a nested key
-//     with the same name is never returned by accident.
-//   * Keys are matched literally against the bytes between the quotes. An
-//     escaped key (`"a\\u0062"`) does not match `"ab"`.
-//   * A malformed document is not diagnosed; every accessor returns false /
-//     the empty string. Full validation is a later phase and a separate
-//     module, and a 400 on a body you never read is not worth the bytes.
-//   * Strings are decoded: `\" \\ \/ \b \f \n \r \t` and `\uXXXX` (encoded
-//     back to UTF-8). Decoding needs an arena; the no-escape fast path returns
-//     a view into `body`.
-//   * Integers are int64; anything with '.', 'e' or 'E' is a number but not an
-//     integer, and `rz_json_get_int` refuses it rather than truncating.
-//
-// Building JSON out is `rz_json_escape_into`, which writes into the caller's
-// RzBuf; the framework never concatenates a JSON string by hand.
+// raize/context/json: read-only JSON body accessors.
 
 import "std/mem";
 import "../str/str";
@@ -45,7 +22,6 @@ fn rz_json_skip_ws(body: string, i: int64) -> int64 {
   return k;
 }
 
-// End offset (exclusive) of the string starting at i (body[i] == '"').
 // Returns -1 when the string is unterminated.
 fn rz_json_string_end(body: string, i: int64) -> int64 {
   var n: int64 = (int64)body.length;
@@ -61,7 +37,6 @@ fn rz_json_string_end(body: string, i: int64) -> int64 {
   return -1;
 }
 
-// End offset (exclusive) of the value starting at i.
 fn rz_json_value_end(body: string, i: int64) -> int64 {
   var n: int64 = (int64)body.length;
   if (i >= n) { return -1; }
@@ -87,7 +62,6 @@ fn rz_json_value_end(body: string, i: int64) -> int64 {
     }
     return -1;
   }
-  // scalar: run to the terminator
   var k: int64 = i;
   while (k < n) {
     var d: int32 = (int32)body.chars[k];
@@ -125,9 +99,6 @@ export fn rz_json_find(body: string, key: string) -> int64 {
   return -1;
 }
 
-// The raw bytes of element `index` of a top-level JSON array (`[a, b, ...]`),
-// e.g. a Phoenix channel message. Nested values are skipped whole. Returns
-// false when `body` is not an array or has no such element.
 export fn rz_json_array_at(body: string, index: int32, out: string*) -> bool {
   var n: int64 = (int64)body.length;
   var i: int64 = rz_json_skip_ws(body, 0);
@@ -175,10 +146,6 @@ export fn rz_json_is_null(body: string, key: string) -> bool {
   return rz_str_eq(raw, "null");
 }
 
-// ---------------------------------------------------------------------------
-// Typed reads
-// ---------------------------------------------------------------------------
-
 fn rz_json_utf8_put(out: uint8*, o: int64, cp: int64) -> int64 {
   if (cp < 0x80) {
     out[o] = (uint8)cp;
@@ -213,8 +180,6 @@ fn rz_json_hex4(body: string, at: int64) -> int64 {
   return v;
 }
 
-// Decodes a JSON string body (between the quotes) into the arena. Returns a
-// view into `inner` when there is nothing to unescape.
 export fn rz_json_unescape(inner: string, arena: RzArena*) -> string {
   var n: int64 = (int64)inner.length;
   if (n <= 0) { return rz_str_empty(); }
@@ -248,7 +213,6 @@ export fn rz_json_unescape(inner: string, arena: RzArena*) -> string {
       i = i + 6;
       continue;
     }
-    // Unknown escape: keep the escaped byte literally.
     out[o] = (uint8)e;
     o = o + 1;
     i = i + 2;
@@ -283,14 +247,12 @@ export fn rz_json_get_int(body: string, key: string, out: int64*) -> bool {
     var c: int32 = (int32)raw.chars[i];
     if (c < 48) { return false; }
     if (c > 57) { return false; }
-    // int64 range check before multiplying
     if (v > 922337203685477580) { return false; }
     v = v * 10 + (int64)(c - 48);
     digits = digits + 1;
     i = i + 1;
   }
   if (digits == 0) { return false; }
-  // "01" is not a JSON number
   if (digits > 1 && raw.chars[0] == 48) { return false; }
   if (digits > 1 && neg && raw.chars[1] == 48) { return false; }
   if (neg) { v = 0 - v; }
@@ -305,11 +267,6 @@ export fn rz_json_get_bool(body: string, key: string, out: bool*) -> bool {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// Writing JSON
-// ---------------------------------------------------------------------------
-
-// Escapes `s` into `buf` *without* the surrounding quotes.
 export fn rz_json_escape_into(buf: RzBuf*, s: string) {
   var n: int64 = (int64)s.length;
   var i: int64 = 0;
@@ -343,22 +300,18 @@ export fn rz_json_escape_into(buf: RzBuf*, s: string) {
 }
 
 @test fn t_rz_json_find() -> int32 {
-  // Mettle strings escape '{' as '{{' (interpolation); '}' is literal.
   var doc: string = "{{\"a\":1,\"b\":\"two\",\"c\":{{\"a\":99},\"d\":[1,2,{{\"x\":1}],\"e\":null,\"f\":true}";
   if (!rz_json_has(doc, "a")) { return 1; }
   if (!rz_str_eq(rz_json_raw(doc, "a"), "1")) { return 2; }
   if (!rz_str_eq(rz_json_raw(doc, "b"), "\"two\"")) { return 3; }
-  // nested "a" is not the top-level "a"
   if (!rz_str_eq(rz_json_raw(doc, "c"), "{{\"a\":99}")) { return 4; }
   if (!rz_str_eq(rz_json_raw(doc, "d"), "[1,2,{{\"x\":1}]")) { return 5; }
   if (!rz_json_is_null(doc, "e")) { return 6; }
   if (rz_json_has(doc, "zzz")) { return 7; }
   if (rz_json_raw(doc, "b").length != 5) { return 8; }
-  // whitespace everywhere
   var ws: string = "  {{ \"k\" : \"v\" , \"n\" : 42 }  ";
   if (!rz_str_eq(rz_json_raw(ws, "k"), "\"v\"")) { return 9; }
   if (!rz_str_eq(rz_json_raw(ws, "n"), "42")) { return 10; }
-  // not an object / malformed / truncated
   if (rz_json_has("[1,2]", "a")) { return 11; }
   if (rz_json_has("", "a")) { return 12; }
   if (rz_json_has("{{}", "a")) { return 13; }
@@ -377,7 +330,7 @@ export fn rz_json_escape_into(buf: RzBuf*, s: string) {
   if (!rz_json_get_str(doc, "q", &sv, arena)) { rz_arena_free(arena); return 4; }
   if (!rz_str_eq(sv, "a\"b")) { rz_arena_free(arena); return 5; }
   if (!rz_json_get_str(doc, "u", &sv, arena)) { rz_arena_free(arena); return 6; }
-  if (sv.length != 3) { rz_arena_free(arena); return 7; }   // A + 0xc3 0xa9
+  if (sv.length != 3) { rz_arena_free(arena); return 7; }
   var iv: int64 = 0;
   if (!rz_json_get_int(doc, "i", &iv)) { rz_arena_free(arena); return 8; }
   if (iv != 0 - 42) { rz_arena_free(arena); return 9; }
@@ -390,7 +343,6 @@ export fn rz_json_escape_into(buf: RzBuf*, s: string) {
   if (!bv) { rz_arena_free(arena); return 15; }
   if (rz_json_get_bool(doc, "i", &bv)) { rz_arena_free(arena); return 16; }
   if (rz_json_get_str(doc, "n", &sv, arena)) { rz_arena_free(arena); return 17; }
-  // leading zeros are not JSON numbers
   var z: int64 = 0;
   if (rz_json_get_int("{{\"z\":01}", "z", &z)) { rz_arena_free(arena); return 18; }
   rz_arena_free(arena);

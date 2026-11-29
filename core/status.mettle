@@ -1,40 +1,21 @@
-// raize/core/status — the one status vocabulary every fallible raize call returns.
-// reference: status
-// thread: pure functions and constants; safe on any thread.
-//
-// RZ_OK is 0 and every error is negative, so a status can never be mistaken
-// for an HTTP status (a handler's return). Module-specific detail codes (the
-// router's, config's, template's) map onto these at their public boundary.
+// raize/core/status: the one status vocabulary every fallible raize call returns.
 
-/// Success: the call did what it says.
 export const RZ_OK: int32 = 0;
-/// Misuse (a null handle, a call in the wrong phase); nothing changed.
 export const RZ_E_USAGE: int32 = -1;
 /// The input is malformed or fails validation.
 export const RZ_E_INVALID: int32 = -2;
-/// The thing asked for does not exist.
 export const RZ_E_NOT_FOUND: int32 = -3;
-/// The request clashes with existing state (a duplicate, a name conflict).
 export const RZ_E_CONFLICT: int32 = -4;
 /// A fixed capacity is exhausted; raize never grows past its limits.
 export const RZ_E_FULL: int32 = -5;
-/// An allocation failed.
 export const RZ_E_NOMEM: int32 = -6;
-/// The operation is not supported by this implementation (e.g. a data layer).
 export const RZ_E_UNSUPPORTED: int32 = -7;
 /// The data layer failed for its own reasons.
 export const RZ_E_DATA_LAYER: int32 = -8;
-/// A file or socket operation failed.
 export const RZ_E_IO: int32 = -9;
 
-/// Names a status in a few words, for logs and error messages.
-///
-/// in:      code     RZ_OK or any RZ_E_* value
 /// returns: a short lowercase phrase; "unknown status" for any other value
 /// owns:    the result is a static string; never free it
-/// thread:  any
-/// example:
-///   println("add route: {rz_status_text(rc)}");
 export fn rz_status_text(code: int32) -> string {
   if (code == RZ_OK) { return "ok"; }
   if (code == RZ_E_USAGE) { return "misuse"; }
@@ -49,14 +30,6 @@ export fn rz_status_text(code: int32) -> string {
   return "unknown status";
 }
 
-/// Maps a status to the HTTP status a handler should answer with.
-///
-/// in:      code     RZ_OK or any RZ_E_* value
-/// returns: 200 for RZ_OK, 400 INVALID, 404 NOT_FOUND, 409 CONFLICT and FULL;
-///          500 for USAGE, NOMEM, UNSUPPORTED, DATA_LAYER, IO and unknown codes
-/// thread:  any
-/// example:
-///   return rz_ctx_json(ctx, rz_status_http(rc), body);
 export fn rz_status_http(code: int32) -> int32 {
   if (code == RZ_OK) { return 200; }
   if (code == RZ_E_INVALID) { return 400; }
