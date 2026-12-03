@@ -39,7 +39,13 @@ fn rz__signals_main(arg: cstring) -> uint32 {
   ts.nsec = 100000000;
   var info: uint8[128];
   while (w->done == 0) {
-    var sig: int64 = syscall(RZ__SYS_RT_SIGTIMEDWAIT, (int64)&set, (int64)&info[0], (int64)&ts, RZ__SIGSET_BYTES);
+    var sig: int64 = syscall(
+      RZ__SYS_RT_SIGTIMEDWAIT,
+      (int64)&set,
+      (int64)&info[0],
+      (int64)&ts,
+      RZ__SIGSET_BYTES
+    );
     if (sig > 0) {
       atomic_exchange_i32(&w->got, (int32)sig);
       rz_server_stop(w->srv);

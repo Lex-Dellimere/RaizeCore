@@ -1,5 +1,5 @@
-// raize/context/header: HTTP field rules, bounded header lookup, and the hard caps the rest of the framework measures itself against.
-// It is pure: no sockets, no globals, no allocation.
+// raize/context/header: HTTP field rules, bounded header lookup, and the framework hard caps.
+// it is pure: no sockets, no globals, no allocation.
 
 import "../str/str";
 
@@ -63,11 +63,19 @@ export fn rz_header_trim(value: string) -> string {
   var end: int64 = n;
   while (start < end) {
     var c: int32 = (int32)value.chars[start];
-    if (c == 32 || c == 9) { start = start + 1; } else { break; }
+    if (c == 32 || c == 9) {
+      start = start + 1;
+    } else {
+      break;
+    }
   }
   while (end > start) {
     var c: int32 = (int32)value.chars[end - 1];
-    if (c == 32 || c == 9) { end = end - 1; } else { break; }
+    if (c == 32 || c == 9) {
+      end = end - 1;
+    } else {
+      break;
+    }
   }
   if (end <= start) { return rz_str_empty(); }
   return rz_str_sub(value, start, end);

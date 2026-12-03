@@ -7,7 +7,7 @@ struct RzTimespec {
   nsec: int64;
 }
 
-// CLOCK_REALTIME. The runtime's clock_gettime is a raw syscall with no libc;
+// CLOCK_REALTIME. the runtime's clock_gettime is a raw syscall with no libc
 // verified through std/bench on Linux x86-64.
 extern fn clock_gettime(clk_id: int32, ts: cstring) -> int32 = "clock_gettime";
 
@@ -34,7 +34,10 @@ export fn rz_http_date(buf: uint8*, cap: int64, now_secs: int64) -> string {
   if (buf == 0 || cap < 30) { return rz_str_empty(); }
   var days: int64 = epoch_secs / 86400;
   var sod: int64 = epoch_secs - days * 86400;
-  if (sod < 0) { sod = sod + 86400; days = days - 1; }
+  if (sod < 0) {
+    sod = sod + 86400;
+    days = days - 1;
+  }
 
   var z: int64 = days + 719468;
   var era: int64 = z / 146097;
@@ -106,9 +109,15 @@ export fn rz_http_date(buf: uint8*, cap: int64, now_secs: int64) -> string {
 @test fn t_rz_http_date() -> int32 {
   var buf: uint8[32];
   if (!rz_str_eq(rz_http_date(&buf[0], 32, 0), "Thu, 01 Jan 1970 00:00:00 GMT")) { return 1; }
-  if (!rz_str_eq(rz_http_date(&buf[0], 32, 784111777), "Sun, 06 Nov 1994 08:49:37 GMT")) { return 2; }
-  if (!rz_str_eq(rz_http_date(&buf[0], 32, 1700000000), "Tue, 14 Nov 2023 22:13:20 GMT")) { return 3; }
-  if (!rz_str_eq(rz_http_date(&buf[0], 32, 951782400), "Tue, 29 Feb 2000 00:00:00 GMT")) { return 4; }
+  if (!rz_str_eq(rz_http_date(&buf[0], 32, 784111777), "Sun, 06 Nov 1994 08:49:37 GMT")) {
+    return 2;
+  }
+  if (!rz_str_eq(rz_http_date(&buf[0], 32, 1700000000), "Tue, 14 Nov 2023 22:13:20 GMT")) {
+    return 3;
+  }
+  if (!rz_str_eq(rz_http_date(&buf[0], 32, 951782400), "Tue, 29 Feb 2000 00:00:00 GMT")) {
+    return 4;
+  }
   if (rz_http_date(&buf[0], 29, 0).length != 0) { return 5; }
   return 0;
 }

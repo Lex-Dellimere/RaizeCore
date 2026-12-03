@@ -20,10 +20,10 @@ export struct RzCorsStats {
 }
 
 export struct RzCors {
-  origin: string;  // "*" or one exact origin; borrowed, must outlive
+  origin: string;  // "*" or one exact origin, borrowed, must outlive
   methods: string;
   headers: string;
-  max_age: int32;  // Access-Control-Max-Age seconds; <= 0 omits it
+  max_age: int32;  // Access-Control-Max-Age seconds, <= 0 omits it
   credentials: bool;
   extra_origins: string[4];
   extra_count: int32;
@@ -294,7 +294,7 @@ fn t_cors_term(ctx: RzContext*) -> int32 {
   return 0;
 }
 
-// The whole middleware, on a real preflight: 204, the three headers, Vary, and
+// the whole middleware, on a real preflight: 204, the three headers, Vary, and
 // the terminal never runs.
 @test fn t_rz_cors_preflight_answers() -> int32 {
   var arena: RzArena* = rz_arena_new();
@@ -322,8 +322,12 @@ fn t_cors_term(ctx: RzContext*) -> int32 {
   if (resp->status != 204) { return 8; }
   if (rz_buf_str(resp->body).length != 0) { return 9; }  // next() never ran
   if (!rz_str_eq(rz_hdr_get(resp, "Access-Control-Allow-Origin"), "*")) { return 10; }
-  if (!rz_str_eq(rz_hdr_get(resp, "Access-Control-Allow-Methods"), RZ_CORS_DEFAULT_METHODS)) { return 11; }
-  if (!rz_str_eq(rz_hdr_get(resp, "Access-Control-Allow-Headers"), RZ_CORS_DEFAULT_HEADERS)) { return 12; }
+  if (!rz_str_eq(rz_hdr_get(resp, "Access-Control-Allow-Methods"), RZ_CORS_DEFAULT_METHODS)) {
+    return 11;
+  }
+  if (!rz_str_eq(rz_hdr_get(resp, "Access-Control-Allow-Headers"), RZ_CORS_DEFAULT_HEADERS)) {
+    return 12;
+  }
   if (!rz_str_eq(rz_hdr_get(resp, "Access-Control-Max-Age"), "600")) { return 13; }
   if (!rz_str_eq(rz_hdr_get(resp, "Vary"), "Origin")) { return 14; }
   if (rz_hdr_get(resp, "Access-Control-Allow-Credentials").length != 0) { return 15; }

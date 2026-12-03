@@ -145,11 +145,26 @@ export fn rz_req_param_at(req: RzRequest*, i: int32) -> RzParam {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
   var req: RzRequest;
-  if (!rz_request_init(&req, arena)) { rz_arena_free(arena); return 2; }
-  if (req.headers == 0) { rz_arena_free(arena); return 3; }
-  if (req.params == 0) { rz_arena_free(arena); return 4; }
-  if (!req.keepalive) { rz_arena_free(arena); return 5; }
-  if (req.version_minor != 1) { rz_arena_free(arena); return 6; }
+  if (!rz_request_init(&req, arena)) {
+    rz_arena_free(arena);
+    return 2;
+  }
+  if (req.headers == 0) {
+    rz_arena_free(arena);
+    return 3;
+  }
+  if (req.params == 0) {
+    rz_arena_free(arena);
+    return 4;
+  }
+  if (!req.keepalive) {
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (req.version_minor != 1) {
+    rz_arena_free(arena);
+    return 6;
+  }
 
   var items: RzHeader* = req.headers;
   items[0].name = "Host";
@@ -160,13 +175,34 @@ export fn rz_req_param_at(req: RzRequest*, i: int32) -> RzParam {
   items[2].value = "12";
   req.header_count = 3;
 
-  if (!rz_str_eq(rz_req_header(&req, "host"), "example")) { rz_arena_free(arena); return 7; }
-  if (!rz_req_has_header(&req, "HOST")) { rz_arena_free(arena); return 8; }
-  if (rz_req_header_count(&req, "content-length") != 1) { rz_arena_free(arena); return 9; }
-  if (!rz_str_eq(rz_req_header_at(&req, 1).name, "Content-Type")) { rz_arena_free(arena); return 10; }
-  if (rz_req_header_at(&req, 99).name.length != 0) { rz_arena_free(arena); return 11; }
-  if (!rz_req_is_json(&req)) { rz_arena_free(arena); return 12; }
-  if (!rz_str_eq(rz_req_media_type(&req), "application/json")) { rz_arena_free(arena); return 13; }
+  if (!rz_str_eq(rz_req_header(&req, "host"), "example")) {
+    rz_arena_free(arena);
+    return 7;
+  }
+  if (!rz_req_has_header(&req, "HOST")) {
+    rz_arena_free(arena);
+    return 8;
+  }
+  if (rz_req_header_count(&req, "content-length") != 1) {
+    rz_arena_free(arena);
+    return 9;
+  }
+  if (!rz_str_eq(rz_req_header_at(&req, 1).name, "Content-Type")) {
+    rz_arena_free(arena);
+    return 10;
+  }
+  if (rz_req_header_at(&req, 99).name.length != 0) {
+    rz_arena_free(arena);
+    return 11;
+  }
+  if (!rz_req_is_json(&req)) {
+    rz_arena_free(arena);
+    return 12;
+  }
+  if (!rz_str_eq(rz_req_media_type(&req), "application/json")) {
+    rz_arena_free(arena);
+    return 13;
+  }
   rz_arena_free(arena);
   return 0;
 }
@@ -175,19 +211,46 @@ export fn rz_req_param_at(req: RzRequest*, i: int32) -> RzParam {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
   var req: RzRequest;
-  if (!rz_request_init(&req, arena)) { rz_arena_free(arena); return 2; }
-  if (!rz_req_param_set(&req, "id", "42")) { rz_arena_free(arena); return 3; }
-  if (!rz_req_param_set(&req, "slug", "hello-world")) { rz_arena_free(arena); return 4; }
-  if (!rz_str_eq(rz_req_param(&req, "id"), "42")) { rz_arena_free(arena); return 5; }
-  if (!rz_str_eq(rz_req_param_at(&req, 1).value, "hello-world")) { rz_arena_free(arena); return 6; }
-  if (rz_req_param(&req, "nope").length != 0) { rz_arena_free(arena); return 7; }
+  if (!rz_request_init(&req, arena)) {
+    rz_arena_free(arena);
+    return 2;
+  }
+  if (!rz_req_param_set(&req, "id", "42")) {
+    rz_arena_free(arena);
+    return 3;
+  }
+  if (!rz_req_param_set(&req, "slug", "hello-world")) {
+    rz_arena_free(arena);
+    return 4;
+  }
+  if (!rz_str_eq(rz_req_param(&req, "id"), "42")) {
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (!rz_str_eq(rz_req_param_at(&req, 1).value, "hello-world")) {
+    rz_arena_free(arena);
+    return 6;
+  }
+  if (rz_req_param(&req, "nope").length != 0) {
+    rz_arena_free(arena);
+    return 7;
+  }
   var i: int32 = 2;
   while (i < RZ_MAX_PARAMS) {
-    if (!rz_req_param_set(&req, "p", "v")) { rz_arena_free(arena); return 8; }
+    if (!rz_req_param_set(&req, "p", "v")) {
+      rz_arena_free(arena);
+      return 8;
+    }
     i = i + 1;
   }
-  if (rz_req_param_set(&req, "overflow", "v")) { rz_arena_free(arena); return 9; }
-  if (req.param_count != RZ_MAX_PARAMS) { rz_arena_free(arena); return 10; }
+  if (rz_req_param_set(&req, "overflow", "v")) {
+    rz_arena_free(arena);
+    return 9;
+  }
+  if (req.param_count != RZ_MAX_PARAMS) {
+    rz_arena_free(arena);
+    return 10;
+  }
   rz_arena_free(arena);
   return 0;
 }

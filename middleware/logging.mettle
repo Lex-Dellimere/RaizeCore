@@ -82,7 +82,10 @@ fn rz_sink_init(s: RzLogSink*, p: uint8*, cap: int64) {
 
 fn rz_sink_byte(s: RzLogSink*, c: int32) {
   if (s->p == 0) { return; }
-  if (s->len + 1 >= s->cap) { s->cut = true; return; }
+  if (s->len + 1 >= s->cap) {
+    s->cut = true;
+    return;
+  }
   s->p[s->len] = (uint8)c;
   s->len = s->len + 1;
 }
@@ -106,8 +109,16 @@ fn rz_sink_int(s: RzLogSink*, n: int64) {
 fn rz_sink_hex_byte(s: RzLogSink*, c: int32) {
   var hi: int32 = (c >> 4) & 15;
   var lo: int32 = c & 15;
-  if (hi < 10) { rz_sink_byte(s, 48 + hi); } else { rz_sink_byte(s, 87 + hi); }
-  if (lo < 10) { rz_sink_byte(s, 48 + lo); } else { rz_sink_byte(s, 87 + lo); }
+  if (hi < 10) {
+    rz_sink_byte(s, 48 + hi);
+  } else {
+    rz_sink_byte(s, 87 + hi);
+  }
+  if (lo < 10) {
+    rz_sink_byte(s, 48 + lo);
+  } else {
+    rz_sink_byte(s, 87 + lo);
+  }
 }
 
 fn rz_sink_escaped_n(s: RzLogSink*, v: string, max: int64) {
@@ -120,7 +131,10 @@ fn rz_sink_escaped_n(s: RzLogSink*, v: string, max: int64) {
     else if (c == 10) { rz_sink_str(s, "\\n"); }
     else if (c == 13) { rz_sink_str(s, "\\r"); }
     else if (c == 9) { rz_sink_str(s, "\\t"); }
-    else if (c < 32 || c == 127) { rz_sink_str(s, "\\x"); rz_sink_hex_byte(s, c); }
+    else if (c < 32 || c == 127) {
+      rz_sink_str(s, "\\x");
+      rz_sink_hex_byte(s, c);
+    }
     else { rz_sink_byte(s, c); }
     i = i + 1;
   }
@@ -137,7 +151,15 @@ fn rz_sink_ms(s: RzLogSink*, us: int64) {
   rz_sink_int(s, frac);
 }
 
-export fn rz_log_format(out: uint8*, cap: int64, ctx: RzContext*, status: int32, bytes: int64, start_us: int64, end_us: int64) -> int64 {
+export fn rz_log_format(
+  out: uint8*,
+  cap: int64,
+  ctx: RzContext*,
+  status: int32,
+  bytes: int64,
+  start_us: int64,
+  end_us: int64
+) -> int64 {
   var s: RzLogSink;
   rz_sink_init(&s, out, cap);
   rz_sink_str(&s, "req verb=");
@@ -163,7 +185,7 @@ export fn rz_log_format(out: uint8*, cap: int64, ctx: RzContext*, status: int32,
   return s.len;
 }
 
-// The error line a recovered failure produces:
+// the error line a recovered failure produces:
 export fn rz_log_recovery(ctx: RzContext*, status: int32, bytes: int64, detail: string) -> int64 {
   var buf: uint8[RZ_LOG_LINE_MAX];
   var s: RzLogSink;
@@ -297,7 +319,10 @@ fn t_log_term(ctx: RzContext*) -> int32 {
   if (!rz_str_eq(line, "req verb=GET path=\"/\\x01\" status=200 bytes=0 ms=0.000")) { return 6; }
   var long: uint8[400];
   var i: int64 = 0;
-  while (i < 400) { long[i] = 65; i = i + 1; }
+  while (i < 400) {
+    long[i] = 65;
+    i = i + 1;
+  }
   req.path = rz_str_view(&long[0], 400);
   n = rz_log_format(&out[0], RZ_LOG_LINE_MAX, &ctx, 200, 0, 1000, 1000);
   line = rz_str_view(&out[0], n);

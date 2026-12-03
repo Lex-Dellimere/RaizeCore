@@ -5,7 +5,7 @@ import "std/thread";
 import "../context/context";
 import "../str/str";
 
-// Literal because a Mettle struct field's array extent must be a literal.
+// literal because a Mettle struct field's array extent must be a literal.
 export const RZ_MW_MAX_STEPS: int32 = 8;
 
 export struct RzChainStats {
@@ -17,7 +17,7 @@ export struct RzChainStats {
 
 export struct RzChain {
   steps: (fn(RzContext*, fn(RzContext*) -> int32) -> int32)[8];
-  names: string[8];  // diagnostics only; borrowed, must outlive the chain
+  names: string[8];  // diagnostics only, borrowed, must outlive the chain
   count: int32;
   terminal: fn(RzContext*) -> int32;
   stats: RzChainStats;
@@ -30,14 +30,18 @@ export fn rz_chain_new() -> RzChain* {
   return c;
 }
 
-// Unpublishes (so a test can mount the next chain) and frees.
+// unpublishes (so a test can mount the next chain) and frees.
 export fn rz_chain_free(c: RzChain*) {
   if (c == 0) { return; }
   if (g_rz_chain == c) { g_rz_chain = 0; }
   free((rawptr)c);
 }
 
-export fn rz_chain_add(c: RzChain*, name: string, h: fn(RzContext*, fn(RzContext*) -> int32) -> int32) -> int32 {
+export fn rz_chain_add(
+  c: RzChain*,
+  name: string,
+  h: fn(RzContext*, fn(RzContext*) -> int32) -> int32
+) -> int32 {
   if (c == 0 || h == 0) { return -1; }
   if (c->count < 0) { return -1; }
   if (c->count >= RZ_MW_MAX_STEPS) { return -2; }
@@ -54,7 +58,7 @@ export fn rz_chain_set_terminal(c: RzChain*, t: fn(RzContext*) -> int32) -> int3
   return 0;
 }
 
-// Publishes `c` as the process chain. 0 ok, -1 null, -2 no terminal.
+// publishes `c` as the process chain. 0 ok, -1 null, -2 no terminal.
 export fn rz_chain_mount(c: RzChain*) -> int32 {
   if (c == 0) { return -1; }
   if (c->terminal == 0) { return -2; }
@@ -108,8 +112,8 @@ export fn rz_chain_describe(c: RzChain*, out: uint8*, cap: int64) -> int64 {
   return n;
 }
 
-// The status a step should report and log for `st` returned by its
-// continuation. Three cases, in order:
+// the status a step should report and log for `st` returned by its
+// continuation. three cases, in order:
 export fn rz_chain_status(ctx: RzContext*, st: int32) -> int32 {
   var s: int32 = st;
   if (s >= 100 && s <= 599) { return s; }
@@ -329,7 +333,8 @@ fn t_chain_term_boom(ctx: RzContext*) -> int32 {
   if (rz_chain_count(c) != RZ_MW_MAX_STEPS) { return 3; }
   if (rz_chain_add(c, "over", &t_chain_step_a) != -2) { return 4; }
   if (rz_chain_count(c) != RZ_MW_MAX_STEPS) { return 5; }
-  var none: fn(RzContext*, fn(RzContext*) -> int32) -> int32 = (fn(RzContext*, fn(RzContext*) -> int32) -> int32)0;
+  var none: fn(RzContext*, fn(RzContext*) -> int32) -> int32 =
+      (fn(RzContext*, fn(RzContext*) -> int32) -> int32)0;
   if (rz_chain_add(c, "null", none) != -1) { return 6; }
   if (rz_chain_add(0, "none", &t_chain_step_a) != -1) { return 7; }
   return 0;

@@ -14,7 +14,7 @@ export const RZ_STATIC_CT_WOFF2: string = "font/woff2";
 export const RZ_STATIC_CT_WASM: string = "application/wasm";
 export const RZ_STATIC_CT_OCTET: string = "application/octet-stream";
 
-// The extension of `path`: bytes after the last '.' that follows the last '/'.
+// the extension of `path`: bytes after the last '.' that follows the last '/'.
 export fn rz_static_ext(path: string) -> string {
   var n: int64 = (int64)path.length;
   if (n == 0) { return rz_str_empty(); }

@@ -2,20 +2,20 @@
 
 export const RZ_OK: int32 = 0;
 export const RZ_E_USAGE: int32 = -1;
-/// The input is malformed or fails validation.
+/// the input is malformed or fails validation.
 export const RZ_E_INVALID: int32 = -2;
 export const RZ_E_NOT_FOUND: int32 = -3;
 export const RZ_E_CONFLICT: int32 = -4;
-/// A fixed capacity is exhausted; raize never grows past its limits.
+/// A fixed capacity is exhausted, raize never grows past its limits.
 export const RZ_E_FULL: int32 = -5;
 export const RZ_E_NOMEM: int32 = -6;
 export const RZ_E_UNSUPPORTED: int32 = -7;
-/// The data layer failed for its own reasons.
+/// the data layer failed for its own reasons.
 export const RZ_E_DATA_LAYER: int32 = -8;
 export const RZ_E_IO: int32 = -9;
 
-/// returns: a short lowercase phrase; "unknown status" for any other value
-/// owns:    the result is a static string; never free it
+/// returns: a short lowercase phrase, "unknown status" for any other value
+/// owns:    the result is a static string, never free it
 export fn rz_status_text(code: int32) -> string {
   if (code == RZ_OK) { return "ok"; }
   if (code == RZ_E_USAGE) { return "misuse"; }

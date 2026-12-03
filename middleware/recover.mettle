@@ -54,7 +54,7 @@ fn rz_recover_cfg() -> RzRecover* {
   return &g_rz_recover_default;
 }
 
-// Returns 500 always: this is the status the caller must report.
+// returns 500 always: this is the status the caller must report.
 export fn rz_recover_fail(ctx: RzContext*, status: int32) -> int32 {
   var cfg: RzRecover* = rz_recover_cfg();
   var detail: uint8[RZ_RECOVER_DETAIL_MAX];

@@ -179,7 +179,7 @@ export fn rz_router_status(detail: int32) -> int32 {
   return RZ_E_USAGE;
 }
 
-// A view into the node arena. Failure (arena full) returns false.
+// A view into the node arena. failure (arena full) returns false.
 export fn rz_arena_dup(rt: RzRouter*, s: string, out: string*) -> bool {
   var n: int64 = (int64)s.length;
   if (rt->pat_used + n + 1 > RZ_MAX_PATTERN_BYTES) { return false; }
@@ -221,7 +221,12 @@ fn rz_child_insert(rt: RzRouter*, node: int32, child: int32, kind: int32) {
   rt->nodes[node].child_count = count + 1;
 }
 
-export fn rz_router_add(rt: RzRouter*, verb: string, pattern: string, h: fn(RzContext*) -> int32) -> int32 {
+export fn rz_router_add(
+  rt: RzRouter*,
+  verb: string,
+  pattern: string,
+  h: fn(RzContext*) -> int32
+) -> int32 {
   if (rt == 0) { return RZ_E_USAGE; }
   var bit: int32 = rz_method_bit(verb);
   if (bit == 0) { return rz_add_fail(rt, RZ_ROUTER_E_METHOD); }
@@ -306,7 +311,9 @@ export fn rz_router_add(rt: RzRouter*, verb: string, pattern: string, h: fn(RzCo
     }
     if (found < 0) {
       if (rt->node_count >= RZ_MAX_NODES) { return rz_add_fail(rt, RZ_ROUTER_E_CAPACITY); }
-      if (rt->nodes[node].child_count >= RZ_MAX_LINKS) { return rz_add_fail(rt, RZ_ROUTER_E_CAPACITY); }
+      if (rt->nodes[node].child_count >= RZ_MAX_LINKS) {
+        return rz_add_fail(rt, RZ_ROUTER_E_CAPACITY);
+      }
       var owned: string = rz_str_empty();
       if (!rz_arena_dup(rt, want, &owned)) { return rz_add_fail(rt, RZ_ROUTER_E_CAPACITY); }
       var nn: int32 = rt->node_count;

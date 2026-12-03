@@ -26,7 +26,10 @@ export fn rz__conn_from_ctx(ctx: RzContext*) -> RzConn* {
   var c: RzConn* = (RzConn*)calloc(1, sizeof(RzConn));
   if (c == 0) { return 0; }
   var d: Rz_Conn* = (Rz_Conn*)calloc(1, sizeof(Rz_Conn));
-  if (d == 0) { free((rawptr)c); return 0; }
+  if (d == 0) {
+    free((rawptr)c);
+    return 0;
+  }
   c->state = d;
   var b: RzBuf* = rz_buf_new();
   if (ctx->req != 0) {
@@ -45,14 +48,14 @@ export fn rz__conn_from_ctx(ctx: RzContext*) -> RzConn* {
   return c;
 }
 
-/// owns:    copies `path`; replaces (and frees) any earlier one
+/// owns:    copies `path`, replaces (and frees) any earlier one
 export fn rz__conn_set_path(c: RzConn*, path: string) {
   if (c == 0 || c->state == 0) { return; }
   rz_str_free(c->state->path);
   c->state->path = rz_str_dup(path);
 }
 
-/// owns:    takes `c`; the user pointer is the app's and is not freed
+/// owns:    takes `c`, the user pointer is the app's and is not freed
 export fn rz__conn_free(c: RzConn*) {
   if (c == 0) { return; }
   if (c->state != 0) {
@@ -65,7 +68,7 @@ export fn rz__conn_free(c: RzConn*) {
 }
 
 /// returns: the value, or "" when absent
-/// owns:    a view into `c`; valid while the socket is open (copy to keep longer)
+/// owns:    a view into `c`, valid while the socket is open (copy to keep longer)
 export fn rz_conn_cookie(c: RzConn*, name: string) -> string {
   if (c == 0 || c->state == 0) { return rz_str_empty(); }
   var v: string = rz_str_empty();
@@ -80,14 +83,14 @@ export fn rz_conn_user(c: RzConn*) -> rawptr {
 }
 
 /// returns: "a.b.c.d", or "" when unknown
-/// owns:    a view into `c`; valid while the socket is open
+/// owns:    a view into `c`, valid while the socket is open
 export fn rz_conn_peer(c: RzConn*) -> string {
   if (c == 0 || c->state == 0) { return rz_str_empty(); }
   return c->state->peer;
 }
 
 /// returns: the path ("/admin"), or "" for a channel socket
-/// owns:    a view into `c`; valid while the socket is open
+/// owns:    a view into `c`, valid while the socket is open
 export fn rz_conn_path(c: RzConn*) -> string {
   if (c == 0 || c->state == 0) { return rz_str_empty(); }
   return c->state->path;

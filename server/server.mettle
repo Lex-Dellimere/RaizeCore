@@ -23,7 +23,8 @@ export fn rz_server_new(opts: RzServerOpts) -> RzServer* {
   return srv;
 }
 
-// The one slot the router (or a middleware chain wrapping it) fills. Returns 0, or -1 when srv or handler is 0.
+// the one slot the router (or a middleware chain wrapping it) fills. returns 0, or -1 when srv or
+// handler is 0.
 export fn rz_server_set_handler(srv: RzServer*, handler: fn(RzContext*) -> int32) -> int32 {
   if (srv == 0) { return -1; }
   if (handler == 0) { return -1; }
@@ -110,7 +111,7 @@ fn rz_server_mark_stopped(srv: RzServer*) {
   srv->listen_fd = -1;
 }
 
-/// returns: 0 bound; -1 bind/listen failed (errno in rz_server_last_error)
+/// returns: 0 bound, -1 bind/listen failed (errno in rz_server_last_error)
 /// owns:    the listening socket belongs to `srv` (closed by stop or free)
 export fn rz_server_bind(srv: RzServer*) -> int32 {
   if (srv == 0) { return -1; }

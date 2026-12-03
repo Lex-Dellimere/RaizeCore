@@ -76,7 +76,12 @@ export fn rz_group_end(g: RzGroup*) {
   g->rt = 0;
 }
 
-export fn rz_group_add(g: RzGroup*, verb: string, path: string, h: fn(RzContext*) -> int32) -> int32 {
+export fn rz_group_add(
+  g: RzGroup*,
+  verb: string,
+  path: string,
+  h: fn(RzContext*) -> int32
+) -> int32 {
   if (g == 0 || g->rt == 0 || !g->live) { return RZ_E_USAGE; }
   var joined: string = rz_path_join(g->prefix, path);
   if ((int64)joined.length == 0 && (int64)path.length > 0) { return RZ_E_FULL; }

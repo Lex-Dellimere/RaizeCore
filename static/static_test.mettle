@@ -48,7 +48,10 @@ import "static";
   if (rz_static_rel_ok(rz_str_view(&nb[0], 3))) { return 16; }
   var long: uint8[1025];
   var i: int64 = 0;
-  while (i < 1025) { long[i] = 97; i = i + 1; }
+  while (i < 1025) {
+    long[i] = 97;
+    i = i + 1;
+  }
   if (rz_static_rel_ok(rz_str_view(&long[0], 1025))) { return 17; }
   return 0;
 }

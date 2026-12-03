@@ -94,8 +94,14 @@ fn t_value_path(n: int32) -> string {
   return rz_buf_take(b);
 }
 
-fn t_setup(req: RzRequest*, ctx: RzContext*, res: RzResponse*, arena: RzArena*,
-           verb: string, path: string) {
+fn t_setup(
+  req: RzRequest*,
+  ctx: RzContext*,
+  res: RzResponse*,
+  arena: RzArena*,
+  verb: string,
+  path: string
+) {
   if (!rz_request_init(req, arena)) { return; }
   res->status = 0;
   res->header_count = 0;
@@ -107,8 +113,14 @@ fn t_setup(req: RzRequest*, ctx: RzContext*, res: RzResponse*, arena: RzArena*,
   req->param_count = 0;
 }
 
-fn t_setup_no_params(req: RzRequest*, ctx: RzContext*, res: RzResponse*, arena: RzArena*,
-                     verb: string, path: string) {
+fn t_setup_no_params(
+  req: RzRequest*,
+  ctx: RzContext*,
+  res: RzResponse*,
+  arena: RzArena*,
+  verb: string,
+  path: string
+) {
   t_setup(req, ctx, res, arena, verb, path);
   req->params = 0;
   req->param_count = 0;
@@ -320,7 +332,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   t_setup(&req, &ctx, &res, arena, "GET", "/a/");
   if (rz_router_handle(rt, &ctx) != 206) { return 6; }
 
-  // Strict: with only "/a" registered, "/a/" is a 404, and a param never
+  // strict: with only "/a" registered, "/a/" is a 404, and a param never
   // matches the empty tail segment.
   var rt2: RzRouter* = rz_router_new();
   if (rt2 == 0) { return 7; }
@@ -403,8 +415,8 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (rt == 0) { return 1; }
   defer rz_router_free(rt);
   rz_router_set_path_decoded(rt, true);
-  // Capacity is framework/context's RZ_MAX_PARAMS; the router must never
-  // write past it. One route at capacity, one past it.
+  // capacity is framework/context's RZ_MAX_PARAMS, the router must never
+  // write past it. one route at capacity, one past it.
   var full_pattern: string = t_param_pattern(RZ_MAX_PARAMS);
   var rc_full: int32 = rz_router_add(rt, "GET", full_pattern, &t_h_max_params);
   rz_str_free(full_pattern);
@@ -484,7 +496,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   if (rz_router_handle(rt, &ctx) != 203) { return 7; }
   if (!rz_str_eq(req.params[0].value, "c/d")) { return 8; }
 
-  // Registration order must not change priority.
+  // registration order must not change priority.
   var rt3: RzRouter* = rz_router_new();
   if (rt3 == 0) { return 9; }
   defer rz_router_free(rt3);
@@ -495,7 +507,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   t_setup(&req, &ctx, &res, arena, "GET", "/a/b");
   if (rz_router_handle(rt3, &ctx) != 201) { return 13; }
 
-  // Backtracking: an exact branch that cannot finish must fall back to the
+  // backtracking: an exact branch that cannot finish must fall back to the
   // param branch of the same node.
   var rt2: RzRouter* = rz_router_new();
   if (rt2 == 0) { return 14; }
@@ -576,7 +588,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   defer rz_router_free(rt);
   rz_router_set_path_decoded(rt, true);
 
-  // Both shapes of a prefix must join without "//" and land on the same path.
+  // both shapes of a prefix must join without "//" and land on the same path.
   var g1: RzGroup* = rz_router_group(rt, "/api/");
   if (g1 == 0) { return 2; }
   if (rz_group_add(g1, "GET", "/users", &t_h_param) != RZ_OK) { return 3; }
@@ -676,7 +688,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
   t_setup(&req, &ctx, &res, arena, "GET", "/s/a%2Fb");
   if (rz_router_handle(rt, &ctx) != 202) { return 6; }
 
-  // In production mode the server already decoded, and the router must not
+  // in production mode the server already decoded, and the router must not
   // decode again: "%41" stays three characters.
   rz_router_set_path_decoded(rt, true);
   if (rz_router_add(rt, "GET", "/lit/:x", &t_h_param) != RZ_OK) { return 7; }
@@ -704,7 +716,7 @@ fn t_header(res: RzResponse*, name: string) -> string {
 }
 
 @test fn t_capacity_and_bad_patterns() -> int32 {
-  // Malformed patterns are refused at startup, never guessed at.
+  // malformed patterns are refused at startup, never guessed at.
   var rt: RzRouter* = rz_router_new();
   if (rt == 0) { return 1; }
   defer rz_router_free(rt);
@@ -750,7 +762,10 @@ fn t_header(res: RzResponse*, name: string) -> string {
       var pat: string = rz_buf_take(b);
       var rc: int32 = rz_router_add(rt3, "GET", pat, &t_h_root);
       rz_str_free(pat);
-      if (rc != RZ_OK) { rz_str_free(gp); return 16; }
+      if (rc != RZ_OK) {
+        rz_str_free(gp);
+        return 16;
+      }
       k = k + 1;
     }
     rz_str_free(gp);

@@ -11,7 +11,7 @@ fn rz_hex_value(c: int32) -> int32 {
   return -1;
 }
 
-// Decoded copy in the arena. Returns the input view unchanged when there is
+// decoded copy in the arena. returns the input view unchanged when there is
 // nothing to decode (no allocation, no copy).
 export fn rz_pct_decode(s: string, plus_as_space: bool, arena: RzArena*) -> string {
   var n: int64 = (int64)s.length;
@@ -56,8 +56,8 @@ export fn rz_pct_decode(s: string, plus_as_space: bool, arena: RzArena*) -> stri
   return rz_str_view(out, o);
 }
 
-// How many `&`-separated non-empty fields the raw query holds. Used to bound
-// iteration; it never allocates.
+// how many `&`-separated non-empty fields the raw query holds. used to bound
+// iteration, it never allocates.
 export fn rz_query_count(q: string) -> int32 {
   var n: int64 = (int64)q.length;
   if (n <= 0) { return 0; }
@@ -77,7 +77,13 @@ export fn rz_query_count(q: string) -> int32 {
   return count;
 }
 
-export fn rz_query_at(q: string, i: int32, arena: RzArena*, out_name: string*, out_value: string*) -> bool {
+export fn rz_query_at(
+  q: string,
+  i: int32,
+  arena: RzArena*,
+  out_name: string*,
+  out_value: string*
+) -> bool {
   if (i < 0) { return false; }
   var n: int64 = (int64)q.length;
   var seen: int32 = 0;
@@ -175,7 +181,10 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   var i: int64 = 0;
   while (i < dn) {
     var c: int32 = (int32)decoded.chars[i];
-    if (c == 47) { i = i + 1; continue; }
+    if (c == 47) {
+      i = i + 1;
+      continue;
+    }
     var end: int64 = i;
     while (end < dn && decoded.chars[end] != 47) { end = end + 1; }
     var seg: string = rz_str_sub(decoded, i, end);
@@ -209,15 +218,39 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
 @test fn t_rz_pct_decode() -> int32 {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
-  if (!rz_str_eq(rz_pct_decode("a%20b", false, arena), "a b")) { rz_arena_free(arena); return 2; }
-  if (!rz_str_eq(rz_pct_decode("a+b", true, arena), "a b")) { rz_arena_free(arena); return 3; }
-  if (!rz_str_eq(rz_pct_decode("a+b", false, arena), "a+b")) { rz_arena_free(arena); return 4; }
-  if (!rz_str_eq(rz_pct_decode("%41%42", false, arena), "AB")) { rz_arena_free(arena); return 5; }
-  if (!rz_str_eq(rz_pct_decode("100%", false, arena), "100%")) { rz_arena_free(arena); return 6; }
-  if (!rz_str_eq(rz_pct_decode("%zz", false, arena), "%zz")) { rz_arena_free(arena); return 7; }
-  if (!rz_str_eq(rz_pct_decode("%4", false, arena), "%4")) { rz_arena_free(arena); return 8; }
+  if (!rz_str_eq(rz_pct_decode("a%20b", false, arena), "a b")) {
+    rz_arena_free(arena);
+    return 2;
+  }
+  if (!rz_str_eq(rz_pct_decode("a+b", true, arena), "a b")) {
+    rz_arena_free(arena);
+    return 3;
+  }
+  if (!rz_str_eq(rz_pct_decode("a+b", false, arena), "a+b")) {
+    rz_arena_free(arena);
+    return 4;
+  }
+  if (!rz_str_eq(rz_pct_decode("%41%42", false, arena), "AB")) {
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (!rz_str_eq(rz_pct_decode("100%", false, arena), "100%")) {
+    rz_arena_free(arena);
+    return 6;
+  }
+  if (!rz_str_eq(rz_pct_decode("%zz", false, arena), "%zz")) {
+    rz_arena_free(arena);
+    return 7;
+  }
+  if (!rz_str_eq(rz_pct_decode("%4", false, arena), "%4")) {
+    rz_arena_free(arena);
+    return 8;
+  }
   var s: string = "plain";
-  if (rz_pct_decode(s, true, arena).chars != s.chars) { rz_arena_free(arena); return 9; }
+  if (rz_pct_decode(s, true, arena).chars != s.chars) {
+    rz_arena_free(arena);
+    return 9;
+  }
   rz_arena_free(arena);
   return 0;
 }
@@ -226,22 +259,61 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
   var q: string = "a=1&b=hello+world&c=%41&flag&d=a%26b";
-  if (rz_query_count(q) != 5) { rz_arena_free(arena); return 2; }
-  if (!rz_str_eq(rz_query_get(q, "a", arena), "1")) { rz_arena_free(arena); return 3; }
-  if (!rz_str_eq(rz_query_get(q, "b", arena), "hello world")) { rz_arena_free(arena); return 4; }
-  if (!rz_str_eq(rz_query_get(q, "c", arena), "A")) { rz_arena_free(arena); return 5; }
-  if (!rz_str_eq(rz_query_get(q, "d", arena), "a&b")) { rz_arena_free(arena); return 6; }
+  if (rz_query_count(q) != 5) {
+    rz_arena_free(arena);
+    return 2;
+  }
+  if (!rz_str_eq(rz_query_get(q, "a", arena), "1")) {
+    rz_arena_free(arena);
+    return 3;
+  }
+  if (!rz_str_eq(rz_query_get(q, "b", arena), "hello world")) {
+    rz_arena_free(arena);
+    return 4;
+  }
+  if (!rz_str_eq(rz_query_get(q, "c", arena), "A")) {
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (!rz_str_eq(rz_query_get(q, "d", arena), "a&b")) {
+    rz_arena_free(arena);
+    return 6;
+  }
   var flag: string = "unset";
-  if (!rz_query_find(q, "flag", arena, &flag)) { rz_arena_free(arena); return 7; }
-  if (flag.length != 0) { rz_arena_free(arena); return 8; }
-  if (rz_query_find(q, "nope", arena, &flag)) { rz_arena_free(arena); return 9; }
-  if (!rz_str_eq(rz_query_get("x=1&x=2", "x", arena), "1")) { rz_arena_free(arena); return 10; }
-  if (!rz_str_eq(rz_query_get("na%6De=7", "name", arena), "7")) { rz_arena_free(arena); return 11; }
+  if (!rz_query_find(q, "flag", arena, &flag)) {
+    rz_arena_free(arena);
+    return 7;
+  }
+  if (flag.length != 0) {
+    rz_arena_free(arena);
+    return 8;
+  }
+  if (rz_query_find(q, "nope", arena, &flag)) {
+    rz_arena_free(arena);
+    return 9;
+  }
+  if (!rz_str_eq(rz_query_get("x=1&x=2", "x", arena), "1")) {
+    rz_arena_free(arena);
+    return 10;
+  }
+  if (!rz_str_eq(rz_query_get("na%6De=7", "name", arena), "7")) {
+    rz_arena_free(arena);
+    return 11;
+  }
   var n1: string = rz_str_empty();
   var v1: string = rz_str_empty();
-  if (!rz_query_at(q, 3, arena, &n1, &v1)) { rz_arena_free(arena); return 12; }
-  if (!rz_str_eq(n1, "flag")) { rz_arena_free(arena); return 13; }
-  if (rz_query_at(q, 9, arena, &n1, &v1)) { rz_arena_free(arena); return 14; }
+  if (!rz_query_at(q, 3, arena, &n1, &v1)) {
+    rz_arena_free(arena);
+    return 12;
+  }
+  if (!rz_str_eq(n1, "flag")) {
+    rz_arena_free(arena);
+    return 13;
+  }
+  if (rz_query_at(q, 9, arena, &n1, &v1)) {
+    rz_arena_free(arena);
+    return 14;
+  }
   rz_arena_free(arena);
   return 0;
 }
@@ -249,15 +321,33 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
 @test fn t_rz_query_semicolon() -> int32 {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
-  if (rz_query_count("a=1;b=2") != 1) { rz_arena_free(arena); return 2; }
-  if (!rz_str_eq(rz_query_get("a=1;b=2", "a", arena), "1;b=2")) { rz_arena_free(arena); return 3; }
+  if (rz_query_count("a=1;b=2") != 1) {
+    rz_arena_free(arena);
+    return 2;
+  }
+  if (!rz_str_eq(rz_query_get("a=1;b=2", "a", arena), "1;b=2")) {
+    rz_arena_free(arena);
+    return 3;
+  }
   var v: string = rz_str_empty();
-  if (rz_query_find("a=1;b=2", "b", arena, &v)) { rz_arena_free(arena); return 4; }
+  if (rz_query_find("a=1;b=2", "b", arena, &v)) {
+    rz_arena_free(arena);
+    return 4;
+  }
   var n1: string = rz_str_empty();
   var v1: string = rz_str_empty();
-  if (!rz_query_at("a=1;b=2", 0, arena, &n1, &v1)) { rz_arena_free(arena); return 5; }
-  if (!rz_str_eq(n1, "a") || !rz_str_eq(v1, "1;b=2")) { rz_arena_free(arena); return 6; }
-  if (rz_query_at("a=1;b=2", 1, arena, &n1, &v1)) { rz_arena_free(arena); return 7; }
+  if (!rz_query_at("a=1;b=2", 0, arena, &n1, &v1)) {
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (!rz_str_eq(n1, "a") || !rz_str_eq(v1, "1;b=2")) {
+    rz_arena_free(arena);
+    return 6;
+  }
+  if (rz_query_at("a=1;b=2", 1, arena, &n1, &v1)) {
+    rz_arena_free(arena);
+    return 7;
+  }
   rz_arena_free(arena);
   return 0;
 }
@@ -265,21 +355,66 @@ export fn rz_path_normalize(raw: string, arena: RzArena*) -> string {
 @test fn t_rz_path_normalize() -> int32 {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
-  if (!rz_str_eq(rz_path_normalize("/", arena), "/")) { rz_arena_free(arena); return 2; }
-  if (!rz_str_eq(rz_path_normalize("/a/b", arena), "/a/b")) { rz_arena_free(arena); return 3; }
-  if (!rz_str_eq(rz_path_normalize("/a//b/", arena), "/a/b")) { rz_arena_free(arena); return 4; }
-  if (!rz_str_eq(rz_path_normalize("/a/./b", arena), "/a/b")) { rz_arena_free(arena); return 5; }
-  if (!rz_str_eq(rz_path_normalize("/a/../b", arena), "/b")) { rz_arena_free(arena); return 6; }
-  if (!rz_str_eq(rz_path_normalize("/a/b/..", arena), "/a")) { rz_arena_free(arena); return 7; }
-  if (!rz_str_eq(rz_path_normalize("/a/%2e%2e/b", arena), "/b")) { rz_arena_free(arena); return 8; }
-  if (!rz_str_eq(rz_path_normalize("/a/b%2Fc", arena), "/a/b/c")) { rz_arena_free(arena); return 9; }
-  if (!rz_str_eq(rz_path_normalize("/hello%20world", arena), "/hello world")) { rz_arena_free(arena); return 10; }
-  if (rz_path_normalize("/../etc/passwd", arena).length != 0) { rz_arena_free(arena); return 11; }
-  if (rz_path_normalize("/..", arena).length != 0) { rz_arena_free(arena); return 12; }
-  if (rz_path_normalize("/a/%2e%2e%2f%2e%2e/x", arena).length != 0) { rz_arena_free(arena); return 13; }
-  if (rz_path_normalize("a/b", arena).length != 0) { rz_arena_free(arena); return 14; }
-  if (rz_path_normalize("/a%00b", arena).length != 0) { rz_arena_free(arena); return 15; }
-  if (rz_path_normalize("", arena).length != 0) { rz_arena_free(arena); return 16; }
+  if (!rz_str_eq(rz_path_normalize("/", arena), "/")) {
+    rz_arena_free(arena);
+    return 2;
+  }
+  if (!rz_str_eq(rz_path_normalize("/a/b", arena), "/a/b")) {
+    rz_arena_free(arena);
+    return 3;
+  }
+  if (!rz_str_eq(rz_path_normalize("/a//b/", arena), "/a/b")) {
+    rz_arena_free(arena);
+    return 4;
+  }
+  if (!rz_str_eq(rz_path_normalize("/a/./b", arena), "/a/b")) {
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (!rz_str_eq(rz_path_normalize("/a/../b", arena), "/b")) {
+    rz_arena_free(arena);
+    return 6;
+  }
+  if (!rz_str_eq(rz_path_normalize("/a/b/..", arena), "/a")) {
+    rz_arena_free(arena);
+    return 7;
+  }
+  if (!rz_str_eq(rz_path_normalize("/a/%2e%2e/b", arena), "/b")) {
+    rz_arena_free(arena);
+    return 8;
+  }
+  if (!rz_str_eq(rz_path_normalize("/a/b%2Fc", arena), "/a/b/c")) {
+    rz_arena_free(arena);
+    return 9;
+  }
+  if (!rz_str_eq(rz_path_normalize("/hello%20world", arena), "/hello world")) {
+    rz_arena_free(arena);
+    return 10;
+  }
+  if (rz_path_normalize("/../etc/passwd", arena).length != 0) {
+    rz_arena_free(arena);
+    return 11;
+  }
+  if (rz_path_normalize("/..", arena).length != 0) {
+    rz_arena_free(arena);
+    return 12;
+  }
+  if (rz_path_normalize("/a/%2e%2e%2f%2e%2e/x", arena).length != 0) {
+    rz_arena_free(arena);
+    return 13;
+  }
+  if (rz_path_normalize("a/b", arena).length != 0) {
+    rz_arena_free(arena);
+    return 14;
+  }
+  if (rz_path_normalize("/a%00b", arena).length != 0) {
+    rz_arena_free(arena);
+    return 15;
+  }
+  if (rz_path_normalize("", arena).length != 0) {
+    rz_arena_free(arena);
+    return 16;
+  }
   rz_arena_free(arena);
   return 0;
 }

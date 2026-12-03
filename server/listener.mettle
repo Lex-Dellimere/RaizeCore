@@ -1,5 +1,5 @@
-// raize/server/listener: the listening socket, and the two socket options the framework depends on.
-// Nothing here knows about HTTP. The sockaddr blob from std/net is freed on every path, including bind failure.
+// raize/server/listener: the listening socket and the two socket options the framework needs.
+// nothing here knows about HTTP, the sockaddr blob from std/net is freed on every path.
 
 import "std/mem";
 import "std/net";

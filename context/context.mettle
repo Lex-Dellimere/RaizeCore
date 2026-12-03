@@ -115,8 +115,8 @@ export fn rz_ctx_query(ctx: RzContext*, name: string) -> string {
   return rz_query_get(ctx->req->query, name, ctx->arena);
 }
 
-/// out   written only on success; must be non-null
-/// returns: true and `*out` set on success; false otherwise
+/// out   written only on success, must be non-null
+/// returns: true and `*out` set on success, false otherwise
 export fn rz_ctx_query_int(ctx: RzContext*, name: string, out: int64*) -> bool {
   if (ctx == 0 || ctx->req == 0) { return false; }
   var v: string = rz_query_get(ctx->req->query, name, ctx->arena);
@@ -124,13 +124,13 @@ export fn rz_ctx_query_int(ctx: RzContext*, name: string, out: int64*) -> bool {
   return rz_str_parse_int(v, out);
 }
 
-/// user  the app's own value (e.g. a User* found from a session cookie); 0 clears
+/// user  the app's own value (e.g. a User* found from a session cookie), 0 clears
 export fn rz_ctx_set_user(ctx: RzContext*, user: rawptr) {
   if (ctx == 0) { return; }
   ctx->user = user;
 }
 
-/// The value a guard or middleware attached with rz_ctx_set_user, or 0.
+/// the value a guard or middleware attached with rz_ctx_set_user, or 0.
 /// returns: the user pointer, or 0 when none was set
 export fn rz_ctx_user(ctx: RzContext*) -> rawptr {
   if (ctx == 0) { return 0; }
@@ -138,13 +138,13 @@ export fn rz_ctx_user(ctx: RzContext*) -> rawptr {
 }
 
 /// returns: the value with surrounding whitespace removed, or "" when absent
-/// owns:    a view into the request; valid until the handler returns (copy to keep)
+/// owns:    a view into the request, valid until the handler returns (copy to keep)
 export fn rz_ctx_header(ctx: RzContext*, name: string) -> string {
   if (ctx == 0 || ctx->req == 0) { return rz_str_empty(); }
   return rz_req_header(ctx->req, name);
 }
 
-/// returns: RZ_OK; RZ_E_INVALID for a bad name or value (nothing stored);
+/// returns: RZ_OK, RZ_E_INVALID for a bad name or value (nothing stored)
 export fn rz_ctx_set_header(ctx: RzContext*, name: string, value: string) -> int32 {
   if (ctx == 0 || ctx->resp == 0) { return RZ_E_USAGE; }
   var rc: int32 = rz_resp_header_set(ctx->resp, name, value);
@@ -158,7 +158,9 @@ export fn rz_ctx_form(ctx: RzContext*, name: string, out: string*) -> bool {
   if (out == 0) { return false; }
   *out = rz_str_empty();
   if (ctx == 0 || ctx->req == 0) { return false; }
-  if (!rz_str_eq_ci(rz_req_media_type(ctx->req), "application/x-www-form-urlencoded")) { return false; }
+  if (!rz_str_eq_ci(rz_req_media_type(ctx->req), "application/x-www-form-urlencoded")) {
+    return false;
+  }
   return rz_query_find(ctx->req->body, name, ctx->arena, out);
 }
 
@@ -166,36 +168,114 @@ export fn rz_ctx_form(ctx: RzContext*, name: string, out: string*) -> bool {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
   var req: RzRequest;
-  if (!rz_request_init(&req, arena)) { rz_arena_free(arena); return 2; }
+  if (!rz_request_init(&req, arena)) {
+    rz_arena_free(arena);
+    return 2;
+  }
   var resp: RzResponse* = rz_response_new();
-  if (resp == 0) { rz_arena_free(arena); return 3; }
+  if (resp == 0) {
+    rz_arena_free(arena);
+    return 3;
+  }
   var ctx: RzContext;
   rz_ctx_init(&ctx, &req, resp, arena);
-  if (ctx.req != &req) { rz_response_free(resp); rz_arena_free(arena); return 4; }
-  if (resp->arena != arena) { rz_response_free(resp); rz_arena_free(arena); return 5; }
-  if (ctx.status != 0) { rz_response_free(resp); rz_arena_free(arena); return 6; }
+  if (ctx.req != &req) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 4;
+  }
+  if (resp->arena != arena) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (ctx.status != 0) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 6;
+  }
 
-  if (rz_ctx_text(&ctx, 201, "made") != 201) { rz_response_free(resp); rz_arena_free(arena); return 7; }
-  if (resp->status != 201) { rz_response_free(resp); rz_arena_free(arena); return 8; }
-  if (ctx.status != 201) { rz_response_free(resp); rz_arena_free(arena); return 9; }
-  if (rz_resp_body_len(resp) != 4) { rz_response_free(resp); rz_arena_free(arena); return 10; }
-  if (!rz_str_eq(rz_resp_header_get(resp, "content-type"), RZ_CT_TEXT)) { rz_response_free(resp); rz_arena_free(arena); return 11; }
+  if (rz_ctx_text(&ctx, 201, "made") != 201) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 7;
+  }
+  if (resp->status != 201) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 8;
+  }
+  if (ctx.status != 201) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 9;
+  }
+  if (rz_resp_body_len(resp) != 4) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 10;
+  }
+  if (!rz_str_eq(rz_resp_header_get(resp, "content-type"), RZ_CT_TEXT)) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 11;
+  }
 
-  if (rz_ctx_json(&ctx, 200, "[]") != 200) { rz_response_free(resp); rz_arena_free(arena); return 12; }
-  if (!rz_str_eq(rz_resp_header_get(resp, "content-type"), RZ_CT_JSON)) { rz_response_free(resp); rz_arena_free(arena); return 13; }
+  if (rz_ctx_json(&ctx, 200, "[]") != 200) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 12;
+  }
+  if (!rz_str_eq(rz_resp_header_get(resp, "content-type"), RZ_CT_JSON)) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 13;
+  }
 
-  if (rz_ctx_not_found(&ctx) != 404) { rz_response_free(resp); rz_arena_free(arena); return 14; }
-  if (resp->status != 404) { rz_response_free(resp); rz_arena_free(arena); return 15; }
+  if (rz_ctx_not_found(&ctx) != 404) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 14;
+  }
+  if (resp->status != 404) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 15;
+  }
 
-  if (rz_ctx_abort(&ctx, 403) != 403) { rz_response_free(resp); rz_arena_free(arena); return 16; }
-  if (!ctx.aborted) { rz_response_free(resp); rz_arena_free(arena); return 17; }
-  if (resp->status != 403) { rz_response_free(resp); rz_arena_free(arena); return 18; }
+  if (rz_ctx_abort(&ctx, 403) != 403) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 16;
+  }
+  if (!ctx.aborted) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 17;
+  }
+  if (resp->status != 403) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 18;
+  }
 
   req.query = "limit=25&q=hi+there";
   var limit: int64 = 0;
-  if (!rz_ctx_query_int(&ctx, "limit", &limit)) { rz_response_free(resp); rz_arena_free(arena); return 19; }
-  if (limit != 25) { rz_response_free(resp); rz_arena_free(arena); return 20; }
-  if (!rz_str_eq(rz_ctx_query(&ctx, "q"), "hi there")) { rz_response_free(resp); rz_arena_free(arena); return 21; }
+  if (!rz_ctx_query_int(&ctx, "limit", &limit)) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 19;
+  }
+  if (limit != 25) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 20;
+  }
+  if (!rz_str_eq(rz_ctx_query(&ctx, "q"), "hi there")) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 21;
+  }
 
   rz_response_free(resp);
   rz_arena_free(arena);
@@ -206,13 +286,28 @@ export fn rz_ctx_form(ctx: RzContext*, name: string, out: string*) -> bool {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
   var resp: RzResponse* = rz_response_new();
-  if (resp == 0) { rz_arena_free(arena); return 2; }
+  if (resp == 0) {
+    rz_arena_free(arena);
+    return 2;
+  }
   rz_resp_text(resp, 200, "one");
   rz_response_reset(resp);
-  if (resp->status != 200) { rz_response_free(resp); rz_arena_free(arena); return 3; }
-  if (rz_resp_body_len(resp) != 0) { rz_response_free(resp); rz_arena_free(arena); return 4; }
+  if (resp->status != 200) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 3;
+  }
+  if (rz_resp_body_len(resp) != 0) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 4;
+  }
   rz_resp_text(resp, 500, "two");
-  if (!rz_str_starts(rz_buf_str(resp->body), "two")) { rz_response_free(resp); rz_arena_free(arena); return 5; }
+  if (!rz_str_starts(rz_buf_str(resp->body), "two")) {
+    rz_response_free(resp);
+    rz_arena_free(arena);
+    return 5;
+  }
   rz_response_free(resp);
   rz_arena_free(arena);
   return 0;

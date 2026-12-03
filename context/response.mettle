@@ -134,7 +134,7 @@ export fn rz_resp_body_len(res: RzResponse*) -> int64 {
   return res->body->len;
 }
 
-// Replace the body with `s` (a view; the bytes are copied).
+// replace the body with `s` (a view, the bytes are copied).
 export fn rz_resp_set_body(res: RzResponse*, s: string) {
   if (res == 0 || res->body == 0) { return; }
   res->body->len = 0;
@@ -246,7 +246,12 @@ fn rz_resp_body_forbidden(status: int32) -> bool {
   return false;
 }
 
-export fn rz_resp_serialize_head(res: RzResponse*, out: RzBuf*, keepalive: bool, now_secs: int64) -> int64 {
+export fn rz_resp_serialize_head(
+  res: RzResponse*,
+  out: RzBuf*,
+  keepalive: bool,
+  now_secs: int64
+) -> int64 {
   if (res == 0 || out == 0) { return 0; }
   var start: int64 = out->len;
   var status: int32 = res->status;
@@ -325,25 +330,76 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   var arena: RzArena* = rz_arena_new();
   if (arena == 0) { return 1; }
   var r: RzResponse* = rz_response_new();
-  if (r == 0) { rz_arena_free(arena); return 2; }
+  if (r == 0) {
+    rz_arena_free(arena);
+    return 2;
+  }
   r->arena = arena;
 
-  if (rz_resp_header_set(r, "Content-Type", "text/plain") != 0) { rz_response_free(r); rz_arena_free(arena); return 3; }
-  if (rz_resp_header_set(r, "X-Test", "one") != 0) { rz_response_free(r); rz_arena_free(arena); return 4; }
-  if (!rz_str_eq(rz_resp_header_get(r, "x-test"), "one")) { rz_response_free(r); rz_arena_free(arena); return 5; }
-  if (rz_resp_header_set(r, "X-Test", "two") != 0) { rz_response_free(r); rz_arena_free(arena); return 6; }
-  if (r->header_count != 2) { rz_response_free(r); rz_arena_free(arena); return 7; }
-  if (!rz_str_eq(rz_resp_header_get(r, "X-Test"), "two")) { rz_response_free(r); rz_arena_free(arena); return 8; }
-  if (rz_resp_header_set(r, "X-Bad", "a\r\nInjected: 1") != -1) { rz_response_free(r); rz_arena_free(arena); return 9; }
-  if (rz_resp_header_set(r, "X Bad", "v") != -1) { rz_response_free(r); rz_arena_free(arena); return 10; }
+  if (rz_resp_header_set(r, "Content-Type", "text/plain") != 0) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 3;
+  }
+  if (rz_resp_header_set(r, "X-Test", "one") != 0) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 4;
+  }
+  if (!rz_str_eq(rz_resp_header_get(r, "x-test"), "one")) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 5;
+  }
+  if (rz_resp_header_set(r, "X-Test", "two") != 0) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 6;
+  }
+  if (r->header_count != 2) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 7;
+  }
+  if (!rz_str_eq(rz_resp_header_get(r, "X-Test"), "two")) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 8;
+  }
+  if (rz_resp_header_set(r, "X-Bad", "a\r\nInjected: 1") != -1) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 9;
+  }
+  if (rz_resp_header_set(r, "X Bad", "v") != -1) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 10;
+  }
   var scratch: uint8[8];
   scratch[0] = 65;
   var view: string = rz_str_view(&scratch[0], 1);
-  if (rz_resp_header_set(r, "X-Copy", view) != 0) { rz_response_free(r); rz_arena_free(arena); return 11; }
+  if (rz_resp_header_set(r, "X-Copy", view) != 0) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 11;
+  }
   scratch[0] = 66;
-  if (!rz_str_eq(rz_resp_header_get(r, "X-Copy"), "A")) { rz_response_free(r); rz_arena_free(arena); return 12; }
-  if (!rz_resp_header_del(r, "x-test")) { rz_response_free(r); rz_arena_free(arena); return 13; }
-  if (rz_resp_header_get(r, "X-Test").length != 0) { rz_response_free(r); rz_arena_free(arena); return 14; }
+  if (!rz_str_eq(rz_resp_header_get(r, "X-Copy"), "A")) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 12;
+  }
+  if (!rz_resp_header_del(r, "x-test")) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 13;
+  }
+  if (rz_resp_header_get(r, "X-Test").length != 0) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 14;
+  }
   var nb: uint8[8];
   nb[0] = 88;
   nb[1] = 45;
@@ -355,8 +411,16 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
     if (rz_resp_header_set(r, nm, "v") == -2) { break; }
     i = i + 1;
   }
-  if (r->header_count != RZ_MAX_RESP_HEADERS) { rz_response_free(r); rz_arena_free(arena); return 15; }
-  if (rz_resp_header_set(r, "X-Overflow", "v") != -2) { rz_response_free(r); rz_arena_free(arena); return 16; }
+  if (r->header_count != RZ_MAX_RESP_HEADERS) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 15;
+  }
+  if (rz_resp_header_set(r, "X-Overflow", "v") != -2) {
+    rz_response_free(r);
+    rz_arena_free(arena);
+    return 16;
+  }
   rz_response_free(r);
   rz_arena_free(arena);
   return 0;
@@ -366,32 +430,73 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   var r: RzResponse* = rz_response_new();
   if (r == 0) { return 1; }
   var out: RzBuf* = rz_buf_new_cap(512);
-  if (out == 0) { rz_response_free(r); return 2; }
+  if (out == 0) {
+    rz_response_free(r);
+    return 2;
+  }
   rz_resp_json(r, 200, "[]");
   var n: int64 = rz_resp_serialize_head(r, out, true, 0);
   var head: string = rz_buf_str(out);
-  if (n != (int64)head.length) { rz_response_free(r); rz_buf_free(out); return 3; }
-  if (!rz_str_starts(head, "HTTP/1.1 200 OK\r\n")) { rz_response_free(r); rz_buf_free(out); return 4; }
-  if (!rz_resp_test_has(head, "Content-Length: 2\r\n")) { rz_response_free(r); rz_buf_free(out); return 5; }
-  if (!rz_resp_test_has(head, "Content-Type: application/json\r\n")) { rz_response_free(r); rz_buf_free(out); return 6; }
-  if (!rz_resp_test_has(head, "Connection: keep-alive\r\n")) { rz_response_free(r); rz_buf_free(out); return 7; }
-  if (!rz_str_ends(head, "\r\n\r\n")) { rz_response_free(r); rz_buf_free(out); return 8; }
-  if (rz_resp_test_has(head, "Date: ")) { rz_response_free(r); rz_buf_free(out); return 9; }
+  if (n != (int64)head.length) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 3;
+  }
+  if (!rz_str_starts(head, "HTTP/1.1 200 OK\r\n")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 4;
+  }
+  if (!rz_resp_test_has(head, "Content-Length: 2\r\n")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 5;
+  }
+  if (!rz_resp_test_has(head, "Content-Type: application/json\r\n")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 6;
+  }
+  if (!rz_resp_test_has(head, "Connection: keep-alive\r\n")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 7;
+  }
+  if (!rz_str_ends(head, "\r\n\r\n")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 8;
+  }
+  if (rz_resp_test_has(head, "Date: ")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 9;
+  }
 
   r->close_after = true;
   out->len = 0;
   rz_resp_serialize_head(r, out, true, 0);
   head = rz_buf_str(out);
-  if (!rz_resp_test_has(head, "Connection: close\r\n")) { rz_response_free(r); rz_buf_free(out); return 10; }
+  if (!rz_resp_test_has(head, "Connection: close\r\n")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 10;
+  }
 
   r->close_after = false;
   rz_resp_header_set(r, "Content-Length", "999");
   out->len = 0;
   rz_resp_serialize_head(r, out, true, 0);
   head = rz_buf_str(out);
-  if (rz_resp_test_has(head, "999")) { rz_response_free(r); rz_buf_free(out); return 11; }
+  if (rz_resp_test_has(head, "999")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 11;
+  }
   if (rz_header_count_named(&r->headers[0], r->header_count, "content-length") != 1) {
-    rz_response_free(r); rz_buf_free(out); return 12;
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 12;
   }
 
   rz_resp_write(r, "ignored");
@@ -399,19 +504,29 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   out->len = 0;
   rz_resp_serialize_head(r, out, true, 0);
   head = rz_buf_str(out);
-  if (!rz_resp_test_has(head, "Content-Length: 0\r\n")) { rz_response_free(r); rz_buf_free(out); return 13; }
+  if (!rz_resp_test_has(head, "Content-Length: 0\r\n")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 13;
+  }
 
   out->len = 0;
   rz_resp_serialize_head(r, out, false, 784111777);
   head = rz_buf_str(out);
   if (!rz_resp_test_has(head, "Date: Sun, 06 Nov 1994 08:49:37 GMT\r\n")) {
-    rz_response_free(r); rz_buf_free(out); return 14;
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 14;
   }
   r->status = 999;
   out->len = 0;
   rz_resp_serialize_head(r, out, false, 0);
   head = rz_buf_str(out);
-  if (!rz_str_starts(head, "HTTP/1.1 500 ")) { rz_response_free(r); rz_buf_free(out); return 15; }
+  if (!rz_str_starts(head, "HTTP/1.1 500 ")) {
+    rz_response_free(r);
+    rz_buf_free(out);
+    return 15;
+  }
 
   rz_response_free(r);
   rz_buf_free(out);
@@ -435,14 +550,32 @@ fn rz_resp_test_has(haystack: string, needle: string) -> bool {
   var r: RzResponse* = rz_response_new();
   if (r == 0) { return 1; }
   rz_resp_text(r, 404, "gone");
-  if (rz_resp_body_len(r) != 4) { rz_response_free(r); return 2; }
+  if (rz_resp_body_len(r) != 4) {
+    rz_response_free(r);
+    return 2;
+  }
   var body_ptr: uint8* = r->body->data;
   rz_response_reset(r);
-  if (r->status != 200) { rz_response_free(r); return 3; }
-  if (r->header_count != 0) { rz_response_free(r); return 4; }
-  if (rz_resp_body_len(r) != 0) { rz_response_free(r); return 5; }
-  if (r->body->data != body_ptr) { rz_response_free(r); return 6; }
-  if (r->arena != 0) { rz_response_free(r); return 7; }
+  if (r->status != 200) {
+    rz_response_free(r);
+    return 3;
+  }
+  if (r->header_count != 0) {
+    rz_response_free(r);
+    return 4;
+  }
+  if (rz_resp_body_len(r) != 0) {
+    rz_response_free(r);
+    return 5;
+  }
+  if (r->body->data != body_ptr) {
+    rz_response_free(r);
+    return 6;
+  }
+  if (r->arena != 0) {
+    rz_response_free(r);
+    return 7;
+  }
   rz_response_free(r);
   return 0;
 }

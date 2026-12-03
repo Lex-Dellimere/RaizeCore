@@ -1,5 +1,5 @@
-// raize/str: string views, byte buffers, and the small helpers the rest of the framework needs.
-// A view borrows bytes someone else keeps alive. An owned string (rz_str_dup, rz_buf_take) is freed with rz_str_free or rz_buf_free.
+// raize/str: string views, byte buffers, and the small helpers the framework needs.
+// a view borrows bytes kept alive elsewhere, free an owned string with rz_str_free or rz_buf_free.
 
 import "std/mem";
 
@@ -56,7 +56,7 @@ export fn rz_str_dup(s: string) -> string {
   return rz_str_view(p, n);
 }
 
-/// owns:    takes `s`; a non-empty `s` that was not allocated by raize is the
+/// owns:    takes `s`, a non-empty `s` that was not allocated by raize is the
 /// caller's bug and is not detected
 export fn rz_str_free(s: string) {
   if (s.length == 0) {
@@ -96,7 +96,7 @@ export fn rz_str_eq(a: string, b: string) -> bool {
   return true;
 }
 
-// ASCII case-insensitive equality. Used for request headers, where the field
+// ASCII case-insensitive equality. used for request headers, where the field
 // name is case-insensitive by RFC 9110.
 export fn rz_str_eq_ci(a: string, b: string) -> bool {
   var n: int64 = (int64)a.length;
@@ -278,7 +278,7 @@ export fn rz_str_upper(s: string) -> string {
   return d;
 }
 
-/// out  where the value is written on success; must be non-null
+/// out  where the value is written on success, must be non-null
 export fn rz_str_parse_int(s: string, out: int64*) -> bool {
   var n: int64 = (int64)s.length;
   if (n == 0) { return false; }
@@ -330,7 +330,7 @@ export fn rz_str_scan_int(s: string, from: int64, out: int64*) -> int64 {
   return i - from;
 }
 
-// Formats into caller storage. Returns a view of buf[0..n).
+// formats into caller storage. returns a view of buf[0..n).
 export fn rz_int_buf(n: int64, buf: uint8*, cap: int64) -> string {
   if (cap < 21) { return rz_str_empty(); }
   var tmp: uint8[21];
@@ -367,14 +367,14 @@ export fn rz_int_buf(n: int64, buf: uint8*, cap: int64) -> string {
   return rz_str_view(buf, n2);
 }
 
-// A heap decimal string. Free with rz_str_free.
+// A heap decimal string. free with rz_str_free.
 export fn rz_int_str(n: int64) -> string {
   var p: uint8* = (uint8*)malloc(24);
   if (p == 0) { return rz_str_empty(); }
   return rz_int_buf(n, p, 24);
 }
 
-// Lowercase hex, no prefix. Writes into caller storage.
+// lowercase hex, no prefix. writes into caller storage.
 export fn rz_hex_buf(v: uint64, buf: uint8*, cap: int64) -> string {
   var tmp: uint8[17];
   var i: int32 = 16;
@@ -595,20 +595,20 @@ export fn rz_buf_add_repeat(b: RzBuf*, c: int32, n: int64) {
   }
 }
 
-// A view of everything written so far. The bytes live until the buffer is
+// A view of everything written so far. the bytes live until the buffer is
 // freed or grown again.
 export fn rz_buf_str(b: RzBuf*) -> string {
   return rz_str_view(b->data, b->len);
 }
 
-// NUL-terminates the contents and returns a view; safe to pass to C.
+// NUL-terminates the contents and returns a view, safe to pass to C.
 export fn rz_buf_cstr(b: RzBuf*) -> cstring {
   rz_buf_reserve(b, 1);
   b->data[b->len] = 0;
   return (cstring)b->data;
 }
 
-// Hands the bytes to the caller, who owns them. The buffer is gone.
+// hands the bytes to the caller, who owns them. the buffer is gone.
 export fn rz_buf_take(b: RzBuf*) -> string {
   if (b->data == 0 || b->len == 0) {
     if (b->data != 0) { free(b->data); }
@@ -668,7 +668,9 @@ export fn rz_buf_free(b: RzBuf*) {
   if (!rz_str_parse_int("+5", &v) || v != 5) { return 16; }
   if (!rz_str_parse_int("9223372036854775807", &v) || v != 9223372036854775807) { return 17; }
   if (rz_str_parse_int("9223372036854775808", &v)) { return 18; }
-  if (!rz_str_parse_int("-9223372036854775808", &v) || v != (0 - 9223372036854775807 - 1)) { return 19; }
+  if (!rz_str_parse_int("-9223372036854775808", &v) || v != (0 - 9223372036854775807 - 1)) {
+    return 19;
+  }
   if (rz_str_parse_int("-9223372036854775809", &v)) { return 20; }
   if (rz_str_parse_int("123456789012345678901234", &v)) { return 21; }
   if (rz_str_parse_int("18446744073709551617", &v)) { return 22; }
@@ -677,9 +679,16 @@ export fn rz_buf_free(b: RzBuf*) {
   if (rz_str_to_int("9223372036854775808") != -1) { return 25; }
   var p: uint8* = (uint8*)malloc(24);
   var s: string = rz_int_buf(-900, p, 24);
-  if (!rz_str_eq(s, "-900")) { free(p); return 4; }
+  if (!rz_str_eq(s, "-900")) {
+    free(p);
+    return 4;
+  }
   var h: uint8* = (uint8*)malloc(24);
-  if (!rz_str_eq(rz_hex_buf((uint64)48879, h, 24), "beef")) { free(p); free(h); return 5; }
+  if (!rz_str_eq(rz_hex_buf((uint64)48879, h, 24), "beef")) {
+    free(p);
+    free(h);
+    return 5;
+  }
   free(p);
   free(h);
   return 0;
@@ -692,7 +701,10 @@ export fn rz_buf_free(b: RzBuf*) {
   rz_buf_add_byte(b, 38);
   rz_buf_add(b, "ok");
   var s: string = rz_buf_take(b);
-  if (!rz_str_eq(s, "id=77&ok")) { rz_str_free(s); return 1; }
+  if (!rz_str_eq(s, "id=77&ok")) {
+    rz_str_free(s);
+    return 1;
+  }
   rz_str_free(s);
   return 0;
 }
@@ -705,8 +717,14 @@ export fn rz_buf_free(b: RzBuf*) {
   rz_str_free(e);
   var x: string = rz_str_dup("x");
   if (x.length != 1) { return 2; }
-  if (!rz_str_eq(x, "x")) { rz_str_free(x); return 3; }
-  if (x.chars[1] != 0) { rz_str_free(x); return 4; }
+  if (!rz_str_eq(x, "x")) {
+    rz_str_free(x);
+    return 3;
+  }
+  if (x.chars[1] != 0) {
+    rz_str_free(x);
+    return 4;
+  }
   rz_str_free(x);
   return 0;
 }

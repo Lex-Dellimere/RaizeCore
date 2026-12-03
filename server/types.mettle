@@ -7,7 +7,7 @@ export const RZ_MAX_WORKERS: int32 = 64;
 
 export const RZ_MAX_CONN_BUF: int64 = 65536;
 
-// The knobs the example app sets. There are no others: limits are the exported
+// the knobs the example app sets. there are no others: limits are the exported
 export struct RzServerOpts {
   port: int32;
   workers: int32;

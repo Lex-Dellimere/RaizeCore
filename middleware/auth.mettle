@@ -139,7 +139,7 @@ export fn rz_auth_status(verdict: int32) -> int32 {
   return 500;
 }
 
-// Bounded append into a stack buffer; returns the new length or -1 when it
+// bounded append into a stack buffer, returns the new length or -1 when it
 // does not fit (never a partial write).
 fn rz_auth_put(out: uint8*, cap: int64, at: int64, s: string) -> int64 {
   var n: int64 = (int64)s.length;
@@ -153,7 +153,13 @@ fn rz_auth_put(out: uint8*, cap: int64, at: int64, s: string) -> int64 {
   return at + n;
 }
 
-export fn rz_auth_challenge(a: RzAuth*, has_token: bool, forbidden: bool, out: uint8*, cap: int64) -> int64 {
+export fn rz_auth_challenge(
+  a: RzAuth*,
+  has_token: bool,
+  forbidden: bool,
+  out: uint8*,
+  cap: int64
+) -> int64 {
   if (a == 0 || out == 0 || cap <= 0) { return 0; }
   var at: int64 = 0;
   at = rz_auth_put(out, cap, at, a->scheme);
@@ -298,7 +304,10 @@ fn t_auth_key_extract(req: RzRequest*, out: string*) -> int32 {
   if (rz_auth_set_realm(a, "a\r\nb") != -1) { return 6; }
   var long: uint8[80];
   var i: int64 = 0;
-  while (i < 80) { long[i] = 65; i = i + 1; }
+  while (i < 80) {
+    long[i] = 65;
+    i = i + 1;
+  }
   if (rz_auth_set_realm(a, rz_str_view(&long[0], 80)) != -2) { return 7; }
   if (rz_auth_validate(a) != 0) { return 8; }
   if (rz_auth_set_scheme(a, "Bearer 2") != -1) { return 9; }

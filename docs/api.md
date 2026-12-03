@@ -233,7 +233,7 @@ Exported functions by module. Import a module as `import "raize_core/<path>";`, 
 - `rz_chain_stats(c: RzChain*) -> RzChainStats`
 - `rz_chain_describe(c: RzChain*, out: uint8*, cap: int64) -> int64` Writes "logging,recovery,cors,auth" into `out` and returns the bytes written.
 - `rz_chain_status(ctx: RzContext*, st: int32) -> int32` The status a step should report for `st` returned by its continuation.
-- `rz_chain_serve(c: RzChain*, ctx: RzContext*) -> int32` Runs the chain from step 0.
+- `rz_chain_serve(c: RzChain*, ctx: RzContext*) -> int32` Runs the chain from its first step.
 - `rz_chain_handler(c: RzChain*) -> fn(RzContext*) -> int32` Mounts `c` and returns the handler for rz_server_set_handler.
 
 ## middleware/cors

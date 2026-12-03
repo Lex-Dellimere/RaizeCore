@@ -110,9 +110,17 @@ export fn rz_static_cache_control(max_age: int32, buf: uint8*, cap: int64) -> st
   if (buf == 0 || total + 1 > cap || num.length == 0) { return rz_str_empty(); }
   var o: int64 = 0;
   var i: int64 = 0;
-  while (i < ln) { buf[o] = lit.chars[i]; o = o + 1; i = i + 1; }
+  while (i < ln) {
+    buf[o] = lit.chars[i];
+    o = o + 1;
+    i = i + 1;
+  }
   i = 0;
-  while (i < (int64)num.length) { buf[o] = num.chars[i]; o = o + 1; i = i + 1; }
+  while (i < (int64)num.length) {
+    buf[o] = num.chars[i];
+    o = o + 1;
+    i = i + 1;
+  }
   buf[o] = 0;
   return rz_str_view(buf, o);
 }
@@ -125,12 +133,20 @@ export fn rz_static_etag(size: int64, hash: uint64, buf: uint8*, cap: int64) -> 
   o = o + 1;
   var s1: string = rz_hex_buf((uint64)size, &tmp[0], 24);
   var i: int64 = 0;
-  while (i < (int64)s1.length) { buf[o] = s1.chars[i]; o = o + 1; i = i + 1; }
+  while (i < (int64)s1.length) {
+    buf[o] = s1.chars[i];
+    o = o + 1;
+    i = i + 1;
+  }
   buf[o] = 45;
   o = o + 1;
   var s2: string = rz_hex_buf(hash, &tmp[0], 24);
   i = 0;
-  while (i < (int64)s2.length) { buf[o] = s2.chars[i]; o = o + 1; i = i + 1; }
+  while (i < (int64)s2.length) {
+    buf[o] = s2.chars[i];
+    o = o + 1;
+    i = i + 1;
+  }
   buf[o] = 34;
   o = o + 1;
   buf[o] = 0;
@@ -151,11 +167,19 @@ export fn rz_static_etag_match(header: string, etag: string) -> bool {
       var b: int64 = i;
       while (a < b) {
         var x: int32 = (int32)header.chars[a];
-        if (x == 32 || x == 9) { a = a + 1; } else { break; }
+        if (x == 32 || x == 9) {
+          a = a + 1;
+        } else {
+          break;
+        }
       }
       while (b > a) {
         var y: int32 = (int32)header.chars[b - 1];
-        if (y == 32 || y == 9) { b = b - 1; } else { break; }
+        if (y == 32 || y == 9) {
+          b = b - 1;
+        } else {
+          break;
+        }
       }
       if (b > a) {
         var piece: string = rz_str_sub(header, a, b);

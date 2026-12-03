@@ -16,7 +16,7 @@ struct RzMatch {
   ncap: int32;
 }
 
-// Appends `s` to buf when it fits; returns the new length.
+// appends `s` to buf when it fits, returns the new length.
 fn rz_put(buf: uint8*, cap: int64, n: int64, s: string) -> int64 {
   var m: int64 = (int64)s.length;
   if (n + m + 1 > cap) { return n; }
@@ -164,7 +164,13 @@ fn rz_path_sane(path: string) -> bool {
   return true;
 }
 
-fn rz_trie_match(rt: RzRouter*, path: string, cap_node: int32*, cap_start: int64*, cap_len: int64*) -> RzMatch {
+fn rz_trie_match(
+  rt: RzRouter*,
+  path: string,
+  cap_node: int32*,
+  cap_start: int64*,
+  cap_len: int64*
+) -> RzMatch {
   var res: RzMatch;
   res.node = -1;
   res.ncap = 0;
@@ -324,7 +330,7 @@ export fn rz_router_handle_path(rt: RzRouter*, ctx: RzContext*, raw_path: string
   if (slot < 0) { return rz_fail(ctx, 500); }
   var h: fn(RzContext*) -> int32 = rt->nodes[node].slots[slot].h;
   var st: int32 = h(ctx);
-  // A handler must return a status; anything else is a server error rather
+  // A handler must return a status, anything else is a server error rather
   // than a forged status line.
   if (st < 100 || st > 599) { st = 500; }
   ctx->status = st;
